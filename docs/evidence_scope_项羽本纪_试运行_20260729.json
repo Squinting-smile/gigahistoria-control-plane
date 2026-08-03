@@ -1,0 +1,36 @@
+{
+  "name": "项羽本纪全链试运行证据范围 20260729",
+  "target": {
+    "source": "史记",
+    "chapter": "项羽本纪"
+  },
+  "sources": [
+    {
+      "source": "史记集解",
+      "chapters": ["项羽本纪"],
+      "required": true
+    },
+    {
+      "source": "史记索隐",
+      "chapters": ["项羽本纪"],
+      "required": true
+    },
+    {
+      "source": "史记正义",
+      "chapters": ["项羽本纪"],
+      "required": true
+    },
+    {
+      "source": "汉书",
+      "chapters": ["*"],
+      "required": false,
+      "exclusion_reason": "尚未完成与目标篇章相关的篇章定位，后续以增量快照补充"
+    },
+    {
+      "source": "资治通鉴",
+      "chapters": ["*"],
+      "required": false,
+      "exclusion_reason": "尚未完成与目标篇章相关的篇章定位，后续以增量快照补充"
+    }
+  ]
+}

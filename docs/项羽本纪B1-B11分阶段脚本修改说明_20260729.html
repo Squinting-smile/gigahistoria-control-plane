@@ -1,0 +1,508 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>项羽本纪 B1-B11 分阶段脚本修改说明 · 2026-07-29</title>
+  <style>
+    :root {
+      --ink: #18212b;
+      --muted: #5f6b76;
+      --line: #d8dee5;
+      --paper: #ffffff;
+      --band: #f4f7f9;
+      --navy: #19323c;
+      --accent: #126e82;
+      --accent-soft: #e8f4f6;
+      --ok: #247a4a;
+      --ok-soft: #edf7f1;
+      --warn: #9b5900;
+      --warn-soft: #fff6e7;
+      --danger: #a23434;
+      --danger-soft: #fff0f0;
+      --gold: #d3a438;
+      --code: #eef2f5;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; overflow-x: hidden; }
+    body {
+      margin: 0;
+      overflow-x: hidden;
+      color: var(--ink);
+      background: var(--paper);
+      font: 15px/1.72 "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      letter-spacing: 0;
+    }
+    header {
+      padding: 42px max(24px, calc((100vw - 1180px) / 2));
+      color: white;
+      background: var(--navy);
+      border-bottom: 6px solid var(--gold);
+    }
+    header h1 { margin: 0 0 10px; font-size: 32px; }
+    header p { max-width: 940px; margin: 0; color: #dce8ec; }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 3;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding: 9px max(24px, calc((100vw - 1180px) / 2));
+      background: rgba(255,255,255,.97);
+      border-bottom: 1px solid var(--line);
+    }
+    nav a { margin-right: 17px; color: var(--accent); font-size: 13px; text-decoration: none; }
+    main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 72px; }
+    section { padding: 30px 0; border-bottom: 1px solid var(--line); }
+    h2 { margin: 0 0 16px; color: #153f4c; font-size: 24px; }
+    h3 { margin: 25px 0 10px; font-size: 18px; }
+    h4 { margin: 17px 0 7px; font-size: 15px; }
+    p { margin: 9px 0; }
+    ul, ol { padding-left: 24px; }
+    li { margin: 5px 0; }
+    code {
+      padding: 2px 5px;
+      max-width: 100%;
+      color: #24343c;
+      background: var(--code);
+      border-radius: 3px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      font-family: Consolas, monospace;
+    }
+    pre {
+      overflow-x: auto;
+      padding: 15px;
+      color: #e8f0f2;
+      background: #15242b;
+      border-left: 4px solid var(--gold);
+      font: 13px/1.62 Consolas, monospace;
+    }
+    pre code {
+      display: block;
+      width: max-content;
+      min-width: 100%;
+      padding: 0;
+      color: inherit;
+      background: none;
+      overflow-wrap: normal;
+      word-break: normal;
+    }
+    table { width: 100%; margin: 14px 0; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 11px; text-align: left; vertical-align: top; border: 1px solid var(--line); }
+    th { color: #24343c; background: #eaf0f3; }
+    tr:nth-child(even) td { background: #fafbfc; }
+    .callout, .risk, .decision, .current {
+      margin: 14px 0;
+      padding: 13px 15px;
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+    }
+    .risk { border-color: var(--danger); background: var(--danger-soft); }
+    .decision { border-color: var(--ok); background: var(--ok-soft); }
+    .current { border-color: var(--warn); background: var(--warn-soft); }
+    .stage-head {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr) 190px;
+      gap: 12px;
+      align-items: center;
+      margin: 6px 0 16px;
+      padding: 13px;
+      background: var(--band);
+      border: 1px solid var(--line);
+    }
+    .stage-code { color: var(--accent); font: 700 20px Consolas, monospace; }
+    .status { font-weight: 700; text-align: right; }
+    .status.done { color: var(--ok); }
+    .status.pending { color: var(--warn); }
+    .status.blocked { color: var(--danger); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 15px 0;
+    }
+    .grid article { padding: 13px; border: 1px solid var(--line); background: #fff; }
+    .grid article h4 { margin-top: 0; color: var(--accent); }
+    .badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 3px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .p0 { color: #8a2020; background: #ffe3e3; }
+    .p1 { color: #805000; background: #fff0cc; }
+    .p2 { color: #245c78; background: #e5f0f6; }
+    .exists { color: var(--ok); background: #e4f3e9; }
+    .new { color: #793b00; background: #fff0d8; }
+    footer { padding: 24px; color: var(--muted); text-align: center; background: var(--band); }
+    @media (max-width: 820px) {
+      header h1 { font-size: 25px; }
+      .grid { grid-template-columns: 1fr; }
+      .stage-head { grid-template-columns: 88px minmax(0, 1fr); }
+      .status { grid-column: 1 / -1; text-align: left; }
+      table { display: block; max-width: 100%; overflow-x: auto; }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>项羽本纪 B1-B11 分阶段脚本修改说明</h1>
+  <p>以项羽本纪正式试运行为基线，把每一阶段的标准操作、脚本行为、风险控制和验收条件逐项拆开。2026-07-29 所列 P0/P1/P2 可靠性功能已经落实到当前脚本。</p>
+</header>
+
+<nav>
+  <a href="#baseline">基线</a>
+  <a href="#foundation">公共门禁</a>
+  <a href="#b1">B1</a><a href="#b2">B2</a><a href="#b3">B3</a>
+  <a href="#b4">B4</a><a href="#b5">B5</a><a href="#b6">B6</a>
+  <a href="#b7">B7</a><a href="#scope">证据范围</a><a href="#b8">B8</a>
+  <a href="#b9">B9</a><a href="#b10">B10</a><a href="#b11">B11</a>
+  <a href="#p1">P1</a><a href="#publish">发布</a><a href="#maintenance">维护</a>
+  <a href="#order">实施顺序</a>
+</nav>
+
+<main>
+<section id="baseline">
+  <h2>一、说明范围与实跑基线</h2>
+  <p>项羽本纪的本地业务对象总量为 <strong>3,449</strong>，本地字段校验结果为 <strong>invalid=0</strong>。这说明字段格式和必填合同已经基本跑通，但不等于阶段依赖、快照一致性、失败回滚和最终发布门禁已经闭环。</p>
+  <div class="current"><strong>当前真实状态：</strong>B1 已经完成真实审核；B2-B8 已创建正式本地 ReviewPlan，但仍为 <code>planned</code>，没有形成新的飞书待审记录；B9 为 0；B10 有 5 条 Term；B11 正式候选为 0；PackageManifest 为 0；尚未执行正式发布。飞书工作台经 compact 后当前 ReviewQueue、ReviewBatch、ModelRun 均为 0。</div>
+
+  <table>
+    <thead><tr><th>阶段</th><th>对象与数量</th><th>本次计划/批次</th><th>当前结论</th></tr></thead>
+    <tbody>
+      <tr><td>B1</td><td>Chapter，1</td><td><code>RB_20260719_CH0007_B1_CHA_1D81_001</code></td><td>真实批准并回写</td></tr>
+      <tr><td>B2</td><td>Segment，221</td><td><code>RP_20260726_102700_B2_E275C2</code>；1 批</td><td>已规划，未送审</td></tr>
+      <tr><td>B3</td><td>Element，1,350</td><td><code>RP_20260726_102702_B3_716998</code>；500+500+350</td><td>已规划，未送审</td></tr>
+      <tr><td>B4</td><td>CorpusSegment，468</td><td><code>RP_20260726_102704_B4_C70CAF</code>；1 批</td><td>已规划，未送审</td></tr>
+      <tr><td>B5</td><td>Element 绑定，1,350</td><td><code>RP_20260726_102739_B5_008441</code>；500+500+350</td><td>已规划，未送审</td></tr>
+      <tr><td>B6</td><td>Entity，714</td><td><code>RP_20260726_102742_B6_FB7C19</code>；500+214</td><td>已规划，未送审</td></tr>
+      <tr><td>B7</td><td>Relation，51</td><td><code>RP_20260726_102743_B7_28CE36</code>；1 批</td><td>已规划，未送审</td></tr>
+      <tr><td>B8</td><td>Evidence，341</td><td><code>RP_20260726_102815_B8_2D7E43</code>；1 批</td><td>正式快照已建，未送审</td></tr>
+      <tr><td>B9</td><td>ConfidenceAssessment，0</td><td>无</td><td>必须等待 B8 真实批准</td></tr>
+      <tr><td>B10</td><td>Term，5</td><td>无</td><td>尚未正式规划</td></tr>
+      <tr><td>B11</td><td>EntityMerge，0</td><td>无</td><td>需要显式“不适用”结论</td></tr>
+      <tr><td>P1</td><td>PackageManifest，0</td><td>无</td><td>尚未生成与审核</td></tr>
+    </tbody>
+  </table>
+
+  <h3>1.1 两种单位不能混淆</h3>
+  <p><strong>审核管理单位</strong>是 ReviewBatch，默认最多 500 条；<strong>技术传输单位</strong>是飞书 API 分片，最多 200 条。因此 B3 的第一批 500 条，在传输时会拆成 200+200+100，但仍然只属于同一个审核批次。审核决定、完成状态和依赖关系都按 500 条 ReviewBatch 管理，失败重试只重试未成功的 200 条技术分片。</p>
+</section>
+
+<section id="foundation">
+  <h2>二、B1-B11 之前必须先修的公共基础</h2>
+  <p>下面四项不是某一个阶段的局部优化，而是所有阶段可信运行的共同前提。应先完成，再继续扩大正式送审范围。</p>
+
+  <h3>2.1 阶段门禁 StageGate <span class="badge p0">P0</span></h3>
+  <div class="grid">
+    <article><h4>当前问题</h4><p><code>review_workflow.py::_local_dependencies</code> 在找不到上游本地 ReviewBatch 时返回空列表。现有逻辑可能把“上游尚未执行”误判为“本阶段没有依赖”。</p></article>
+    <article><h4>需要修改</h4><p>新增本地 StageGate，按史料、篇章和阶段保存 <code>completed / not_applicable / blocked</code>、批准批次、快照、原因、时间与内容哈希。dispatch 必须读取门禁。</p></article>
+    <article><h4>不修改的风险</h4><p>B2 未完成时仍可能送 B3；B8 未完成时仍可能进入 B9。计划文件中的 <code>depends_on_batch_id</code> 只能记录关系，不能替代完成证明。</p></article>
+  </div>
+  <p><span class="badge new">建议新增命令</span> <code>review stage-show</code>、<code>review stage-waive --stage B11_cross_chapter_merge --reason "本轮无候选"</code>。零对象阶段只能由显式不适用结论放行，不能因数量为 0 自动跳过。</p>
+
+  <h3>2.2 快照完整性验证 <span class="badge p0">P0</span></h3>
+  <div class="grid">
+    <article><h4>当前问题</h4><p>B8 候选生成会校验快照哈希，但 <code>assessment_workflow.py::_target_records</code> 和 <code>package_workflow.py</code> 读取当前文件时未统一验证快照中的 <code>content_hash</code>。</p></article>
+    <article><h4>需要修改</h4><p>在 <code>evidence_workflow.py</code> 提供公共 <code>validate_snapshot_integrity(snapshot_id)</code>，B8、B9、P1 的生成、规划、送审和发布全部调用。</p></article>
+    <article><h4>不修改的风险</h4><p>证据审核针对的是旧文本，Assessment 或交付包却可能读取修改后的新文本，形成“快照编号相同、实际内容不同”的不可追溯结果。</p></article>
+  </div>
+
+  <h3>2.3 回写事务与自动恢复 <span class="badge p1">P1</span></h3>
+  <div class="grid">
+    <article><h4>当前问题</h4><p>B11 已有异常恢复，但普通 <code>review apply</code> 写对象、关联对象和审核历史时没有统一事务状态；中途失败可能只写入一半。</p></article>
+    <article><h4>需要修改</h4><p>抽象通用事务日志，状态为 <code>prepared → applying → committed / rolled_back</code>。任何写入失败都恢复快照，并留下失败事件。</p></article>
+    <article><h4>不修改的风险</h4><p>飞书显示已批准，本地对象已改，但审核历史或关联对象没写完；下一次 refresh/apply 无法判断应该重试还是跳过。</p></article>
+  </div>
+
+  <h3>2.4 统一写锁与远端失败恢复 <span class="badge p1">P1</span></h3>
+  <p>CLI 已使用 <code>workflow_lock</code>，但 UI 后台任务、<code>layout migrate-local-only</code> 和 <code>validate local --fix</code> 尚未全部进入同一把锁；现有 6 小时陈旧锁删除规则也缺少所有者令牌。需要增加 PID、owner token、heartbeat，并且只能由锁所有者删除。dispatch 应先完成预检和远端创建，成功后再把对象改为 <code>pending_review</code>；远端失败时恢复原状态并记录 <code>machine_failed / sync_failed</code>。</p>
+  <div class="risk"><strong>不修改的风险：</strong>可视化操作台和 CLI 同时写同一批对象；旧进程退出时误删新进程的锁；飞书创建失败后，本地对象却已经显示“待审核”，形成没有 ReviewQueue 的悬空状态。</div>
+</section>
+
+<section id="b1">
+  <div class="stage-head"><div class="stage-code">B1</div><div><strong>Chapter 篇章级审核</strong><br>确认目标篇章身份、来源和基本范围</div><div class="status done">项羽本纪：已完成</div></div>
+  <h3>标准操作与字段变化</h3>
+  <p>生成 Chapter 后创建本地计划，送审时 ReviewBatch/ReviewQueue 写入 B1、对象 ID、内容哈希、负责人和分配状态。人工只填写决定类字段；refresh 拉回结果，apply 把 Chapter 置为 approved 并保存审核历史，finalize 关闭批次。</p>
+  <pre><code>py -3 gigahistoria.py review plan --stage B1_chapter --source 史记 --chapter 项羽本纪
+py -3 gigahistoria.py review dispatch --plan RP_xxx --reviewer-id ou_xxx
+py -3 gigahistoria.py review refresh --plan RP_xxx --reviewer-id ou_xxx
+py -3 gigahistoria.py review apply --plan RP_xxx --reviewer-id ou_xxx
+py -3 gigahistoria.py review finalize --plan RP_xxx --reviewer-id ou_xxx</code></pre>
+  <h3>需要修改</h3>
+  <p>finalize 成功后写入 B1 StageGate，记录批准批次 <code>RB_20260719_CH0007_B1_CHA_1D81_001</code> 和 Chapter 内容哈希。后续 Chapter 内容若变更，B1 门禁自动失效，B2 不得沿用旧批准。</p>
+  <div class="risk"><strong>不修改的风险：</strong>项羽本纪目前能依赖历史 B1 批次，但无法证明当前 Chapter 内容仍与当时批准内容一致；篇章边界改动后，后续 221 个 Segment 仍可能继续使用旧门禁。</div>
+  <p><strong>验收：</strong>修改 Chapter 后执行 B2 dispatch 必须失败；重新完成 B1 后才可放行。</p>
+</section>
+
+<section id="b2">
+  <div class="stage-head"><div class="stage-code">B2</div><div><strong>Segment 段落切分审核</strong><br>篇章结构、页码或段落级边界</div><div class="status pending">221 条，1 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102700_B2_E275C2</code>，批次 <code>RB_20260726_CH0007_B2_SEG_469F_001</code>，依赖 B1 历史批准批次。</p>
+  <pre><code>py -3 gigahistoria.py generate traceability --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py generate traceability --source 史记 --chapter 项羽本纪
+py -3 gigahistoria.py review plan --stage B2_segment --source 史记 --chapter 项羽本纪
+py -3 gigahistoria.py review dispatch --plan RP_20260726_102700_B2_E275C2 --reviewer-id ou_xxx</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li>规划和送审均验证 B1 StageGate，而不是仅检查计划中有没有 B1 批次 ID。</li>
+    <li>traceability 每次运行生成 run manifest，明确本轮产生、更新、保留和候选删除的 Segment。</li>
+    <li>仅允许删除尚未审核的陈旧 Segment；已审核对象进入 reconciliation report，由人工决定。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>重切段后旧 Segment 仍残留，可能与新 Segment 重叠；B3 同时读取新旧段落，导致 Element 重复。更严重时，在没有 B1 完成证明的全新篇章上也能直接创建并送出 B2。</div>
+  <p><strong>验收：</strong>221 条 Segment 的顺序、文本覆盖和边界无重叠；二次生成零增量；故意修改切分规则后能报告旧对象而不静默删除已审核记录。</p>
+</section>
+
+<section id="b3">
+  <div class="stage-head"><div class="stage-code">B3</div><div><strong>Element 初拆审核</strong><br>从 Segment 提取中间语义单元</div><div class="status pending">1,350 条，3 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102702_B3_716998</code>，拆为 500、500、350 三个审核批次；每个批次依赖同一个 B2 批次。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li>三个批次送审前都必须验证 B2 已完成；不能因为 B2 的 ReviewPlan 存在就放行。</li>
+    <li>Element 生成加入 run manifest 和陈旧对象对账，检查同一 Segment 下的顺序、文本锚点和重复指纹。</li>
+    <li>对部分批次送审保持自主性，但 B3 StageGate 只能在三个批次全部批准、应用和 finalize 后完成。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>只批准前 500 条便误放行 B4，CorpusSegment 会建立在不完整 Element 集合上；重复运行后 1,350 条中可能混入旧拆分结果，数量看似完整但语义单元互相覆盖。</div>
+  <p><strong>验收：</strong>只完成第 1、2 批时 B4 dispatch 必须拒绝；第 3 批完成后 B3 StageGate 才转为 completed。500 条管理批次的 API 传输仍是 200+200+100，100 条失败时只重试该分片。</p>
+</section>
+
+<section id="b4">
+  <div class="stage-head"><div class="stage-code">B4</div><div><strong>CorpusSegment 句级语料审核</strong><br>形成可定位、可引用的句级文本单元</div><div class="status pending">468 条，1 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102704_B4_C70CAF</code>，批次 <code>RB_20260726_CH0007_B4_COR_7F52_001</code>，依赖 B3 的全部三个批次。这里与 Segment 的 221 条不同，证明当前“段落级”和“句级”已经分层。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li>B4 生成与送审要求 B3 StageGate completed，并验证全部 1,350 个 Element 均属于已批准输入。</li>
+    <li>增加句级覆盖检查：每个 CorpusSegment 必须落在一个 Segment 中，顺序稳定，原文不得出现非来源文本或英文模板内容。</li>
+    <li>将 CorpusSegment 内容哈希纳入后续 EvidenceSnapshot 完整性验证。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>句级语料可能引用未批准的 Element；后续 Evidence 的 excerpt 和 source_location 即使字段齐全，也无法证明来自审定过的原文。若英文清洗再次回归，仍可能进入证据索引。</div>
+  <p><strong>验收：</strong>468 条全部有 Segment 归属和稳定定位；中文原文检查无异常英文；修改任一 CorpusSegment 后，相关证据快照必须失效。</p>
+</section>
+
+<section id="b5">
+  <div class="stage-head"><div class="stage-code">B5</div><div><strong>Element 与 CorpusSegment 绑定审核</strong><br>审定中间语义单元到句级语料的对应关系</div><div class="status pending">1,350 条，3 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102739_B5_008441</code>，500+500+350，全部依赖 B4。B5 使用独立阶段状态，不应覆盖 Element 在 B3 的审核结论。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li>Element 保留分阶段审核状态：B3 是拆分审定，B5 是绑定审定；StageGate 分别记录。</li>
+    <li>绑定生成必须是幂等的，并检查每个 Element 的 CorpusSegment 引用存在、范围一致、无跨篇章误连。</li>
+    <li>普通 apply 纳入统一事务，Element 与 CorpusSegment 的双向关联要么全部成功，要么全部恢复。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>B5 批准可能覆盖 B3 状态，无法判断拆分和绑定分别是否通过；回写中断时 Element 已指向 CorpusSegment，而 CorpusSegment 反向索引未更新。</div>
+  <p><strong>验收：</strong>B3/B5 状态可独立查询；随机抽查正反向引用一致；模拟第二个文件写入失败后两侧都恢复。</p>
+</section>
+
+<section id="b6">
+  <div class="stage-head"><div class="stage-code">B6</div><div><strong>Entity 实体审核</strong><br>从已审定 Element 聚合人物、地点、组织等实体</div><div class="status pending">714 条，2 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102742_B6_FB7C19</code>，500+214，依赖 B5 全部三个批次。Entity 严格保持现有字段，不新增字段。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li><code>generate_semantic_assets.py</code> 生成某一篇章后，Entity 的 <code>element_ids</code> 必须从全库所有 Element 重建或合并，不能只用本轮项羽本纪输入覆盖来源级实体。</li>
+    <li>已审核实体禁止被后续篇章生成静默覆盖；新增引用应进入可审计合并过程。</li>
+    <li>加入实体重复指纹和陈旧候选对账，但不改变 Entity 字段合同。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>以后处理《史记》其他篇章时，同一个“项羽”实体可能被新一轮生成覆盖，原有项羽本纪的 Element 引用消失；若对象已 revised/approved，又可能因保护写入而无法加入新篇章引用，造成两种相反的不一致。</div>
+  <p><strong>验收：</strong>先生成项羽本纪，再生成高祖本纪后，公共 Entity 同时保留两篇 Element 引用；反向重跑顺序得到同一结果。</p>
+</section>
+
+<section id="b7">
+  <div class="stage-head"><div class="stage-code">B7</div><div><strong>Relation 关系审核</strong><br>审定实体之间的结构化关系</div><div class="status pending">51 条，1 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102743_B7_28CE36</code>，批次 <code>RB_20260726_CH0007_B7_REL_E95B_001</code>，依赖 B6 的两个批次。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li>Relation 生成必须只引用当前存在且通过 B6 的 Entity，跨篇章实体引用需保留来源范围。</li>
+    <li>Entity ID 重建或 B11 归并后，关系引用更新必须进入同一事务和快照。</li>
+    <li>增加陈旧 Relation 对账：输入 Element/Entity 变化后，旧关系不能继续无提示保留。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>Entity 被重建或归并后，Relation 仍指向被吸收或不存在的 ID；旧关系继续进入证据流程，审核人员看到的事实链与当前实体库不一致。</div>
+  <p><strong>验收：</strong>51 条关系的主体、客体都存在；模拟实体改名或归并后无悬空引用；B7 完成前不得进入 B8 正式送审。</p>
+</section>
+
+<section id="scope">
+  <h2>三、B8 前置：EvidenceScope 与外部史籍索引</h2>
+  <p>Evidence 不是只看项羽本纪自身文本，而是把目标对象与其他史籍、注评中的相关篇章定位建立证据联系。因此，“所有史籍全部拆完后才能开始”成本过高，“完全不拆参考史籍就送审”又没有可核验来源。可行做法是<strong>提前拆分并索引已知相关篇章，冻结正式快照，后续发现新来源时增量补充并形成新快照</strong>。</p>
+  <div class="current"><strong>项羽本纪现状：</strong>已建立正式 EvidenceScope <code>ES_B9FF3BEBF628F1C4</code> 和对应快照；首轮覆盖《史记集解》《史记索隐》《史记正义》的相关内容，尚未完成定位的《汉书》《资治通鉴》等应有明确排除原因，而不是伪装成已经覆盖。</div>
+  <pre><code>py -3 gigahistoria.py evidence scope-create --file .\evidence_scope.json
+py -3 gigahistoria.py evidence index --scope ES_B9FF3BEBF628F1C4
+py -3 gigahistoria.py evidence show --scope ES_B9FF3BEBF628F1C4
+py -3 gigahistoria.py evidence show --snapshot ECS_xxx</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li>scope 中 required 来源必须完成相关篇章拆分与索引；optional 来源必须填写排除原因。</li>
+    <li>增量索引生成新的 ECS 快照，旧快照只读，不覆盖；每个快照保存输入文件及哈希。</li>
+    <li>新增快照完整性统一校验，B8、B9、Package 和 Publish 复用。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>Evidence 虽有来源著作名称，却没有可复核篇章定位；后来补充史籍时直接改变旧候选集合，使已经审核过的 Evidence 无法重现。</div>
+  <p><strong>验收：</strong>required 覆盖不完整时正式 snapshot 创建失败；增量补充产生新 snapshot ID；旧快照候选可重复生成且哈希不变。</p>
+</section>
+
+<section id="b8">
+  <div class="stage-head"><div class="stage-code">B8</div><div><strong>Evidence 证据审核</strong><br>基于冻结索引快照生成并审定证据</div><div class="status pending">341 条，1 批 planned</div></div>
+  <p><strong>实跑结果：</strong><code>RP_20260726_102815_B8_2D7E43</code>，批次 <code>RB_20260726_CH0007_B8_EVI_1884_001</code>，依赖 B7；计划和批次必须携带唯一的 <code>evidence_snapshot_id</code>。</p>
+  <pre><code>py -3 gigahistoria.py evidence candidates --snapshot ECS_xxx --threshold 0.18 --top-k 5
+py -3 gigahistoria.py review plan --stage B8_evidence --source 史记 --chapter 项羽本纪
+py -3 gigahistoria.py review dispatch --plan RP_20260726_102815_B8_2D7E43 --reviewer-id ou_xxx</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li>同一快照重跑候选生成时写 generation manifest，并清理本轮不再产生的未审核候选。</li>
+    <li>已审核旧候选不可自动删除，转入 reconciliation report；需要明确保留、废弃或在新快照重审。</li>
+    <li>dispatch 同时验证 B7 StageGate、EvidenceScope 完整覆盖和 snapshot hash；一个批次出现多个快照立即拒绝。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>同一 ECS 先用阈值 0.18，再用更高阈值重跑时，旧低分候选仍残留，待审数量只增不减；审核人员无法知道 341 条究竟是本轮结果还是多轮累积。</div>
+  <p><strong>验收：</strong>同一参数重跑仍为 341 条；提高阈值后候选与 manifest 一致；更改任何快照输入后 B8 plan/dispatch 均失败。</p>
+</section>
+
+<section id="b9">
+  <div class="stage-head"><div class="stage-code">B9</div><div><strong>ConfidenceAssessment 置信评估审核</strong><br>只基于同一快照中已批准的 Evidence</div><div class="status blocked">当前 0 条，等待 B8</div></div>
+  <p>当前为 0 是正确结果，因为 B8 的 341 条 Evidence 尚未真实批准。B9 不应使用“待定”证据提前生成正式评估。</p>
+  <pre><code>py -3 gigahistoria.py assessment generate --snapshot ECS_xxx --dry-run
+py -3 gigahistoria.py assessment generate --snapshot ECS_xxx
+py -3 gigahistoria.py review plan --stage B9_confidence --source 史记 --chapter 项羽本纪</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li><code>assessment_workflow.py::_target_records</code> 调用统一快照校验，拒绝当前文件内容与 ECS 哈希不一致。</li>
+    <li>只读取该 ECS 下 approved 且已 apply 的 Evidence，不读取其他快照或仅在飞书批准、尚未回写的记录。</li>
+    <li>生成结果加入 run manifest 与陈旧 Assessment 对账。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>B9 使用了修改后的业务对象，却声称依据旧 ECS；或 B8 只在飞书点了批准、未成功回写，本地仍提前生成 Assessment，审核链断裂。</div>
+  <p><strong>验收：</strong>B8 未 finalize 时生成数必须为 0 或命令明确拒绝；完成 B8 后生成数与 approved Evidence 覆盖关系一致；篡改快照对象后命令失败。</p>
+</section>
+
+<section id="b10">
+  <div class="stage-head"><div class="stage-code">B10</div><div><strong>Term 术语审核</strong><br>审定术语及其跨篇章来源引用</div><div class="status pending">5 条，尚未规划</div></div>
+  <p>ExternalCharacter 属于自动元数据，不在本轮人工审核主链中；B10 的人工对象是 Term。项羽本纪当前已有 5 条 Term，但还没有正式 ReviewPlan。</p>
+  <h3>需要修改</h3>
+  <ul>
+    <li><code>generate_semantic_assets.py</code> 对 Term 的 <code>source_ids</code> 从全库使用点重建或合并，不能由当前篇章运行结果覆盖。</li>
+    <li>B10 计划必须依赖 B9 completed；若某项目规则允许 B9 无对象，则要通过显式 not_applicable 门禁，而不是自动跳过。</li>
+    <li>Term 的新增、合并和陈旧候选都写入 reconciliation report。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>处理下一篇章时，项羽本纪对术语的来源引用被覆盖；B9 尚未形成评估便直接批准术语，Package 无法证明 B1-B10 连续完成。</div>
+  <p><strong>验收：</strong>跨篇章生成顺序不改变 Term 的全集引用；完成 5 条审核后写 B10 StageGate；不存在术语时必须显式 waiver。</p>
+</section>
+
+<section id="b11">
+  <div class="stage-head"><div class="stage-code">B11</div><div><strong>跨篇章 Entity 归并审核</strong><br>审定重复实体合并及全部引用改写</div><div class="status blocked">正式候选 0，未形成结论</div></div>
+  <p>项羽本纪旧测试归并已经回滚，当前正式候选为 0。正确处理不是悄悄跳过，而是记录“本轮无候选、B11 不适用”，然后才允许 P1。</p>
+  <pre><code># 有候选时，先准备候选文件：
+py -3 gigahistoria.py review plan-b11 --file .\b11_candidates.json
+py -3 gigahistoria.py review dispatch --plan RP_xxx --reviewer-id ou_xxx
+
+# 建议新增、当前尚不存在：
+py -3 gigahistoria.py review stage-waive --stage B11_cross_chapter_merge `
+  --source 史记 --chapter 项羽本纪 --reason "正式候选为 0"</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li>增加零候选显式 waiver，并写 StageGate not_applicable。</li>
+    <li>归并前快照覆盖被吸收实体、保留实体、Element、Relation、aliases 及全部受影响对象。</li>
+    <li>继续保留 <code>review rollback --event-id</code>，并把归并事务纳入通用事务日志。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>Package 无法区分“确实检查过且没有重复实体”和“根本没有执行 B11”；归并错误时只恢复实体说明，未恢复 Relation 或 aliases，造成不可逆引用污染。</div>
+  <p><strong>验收：</strong>0 候选时只有 waiver 能放行；有候选时故意制造中途失败可完整恢复；rollback 后所有引用和 aliases 与归并前快照一致。</p>
+</section>
+
+<section id="p1">
+  <div class="stage-head"><div class="stage-code">P1</div><div><strong>PackageManifest 交付包审核</strong><br>冻结本次发布对象清单及证据快照</div><div class="status blocked">当前 0，不能生成正式包</div></div>
+  <p>PackageManifest 不是普通统计报告，而是最终发布白名单。它应说明本次交付包含哪些对象、每个对象的哈希、使用哪个 EvidenceSnapshot，以及 B1-B11 的完成证明。</p>
+  <pre><code>py -3 gigahistoria.py package generate --snapshot ECS_xxx --dry-run
+py -3 gigahistoria.py package generate --snapshot ECS_xxx
+py -3 gigahistoria.py review plan --stage P1_package_delivery --source 史记 --chapter 项羽本纪
+py -3 gigahistoria.py review dispatch --plan RP_xxx --reviewer-id ou_xxx</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li><code>package_workflow.py</code> 在生成前验证 snapshot hash，并要求 B1-B10 completed、B11 completed 或 not_applicable。</li>
+    <li>PackageManifest 保存阶段门禁摘要、对象 ID 与哈希清单、ECS ID；任何对象变化都使包失效。</li>
+    <li>P1 审核通过并回写后，StageGate 记录 approved PackageManifest ID。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>当前 package 检查了若干业务对象，却可能漏掉 B10/B11 完成状态；即使 B11 从未执行，也可能生成看似完整的交付包。</div>
+  <p><strong>验收：</strong>B10 未完成或 B11 未结论时 package generate 拒绝；修改包内任一对象后 P1 dispatch/publish 拒绝。</p>
+</section>
+
+<section id="publish">
+  <div class="stage-head"><div class="stage-code">PUB</div><div><strong>正式发布</strong><br>仅发布已批准 PackageManifest 明确列出的对象</div><div class="status blocked">尚未执行</div></div>
+  <pre><code>py -3 gigahistoria.py review publish --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py review publish --source 史记 --chapter 项羽本纪 --confirm</code></pre>
+  <h3>需要修改</h3>
+  <ul>
+    <li><code>review_workflow.py::publish_objects</code> 必须要求存在 approved、已 apply、已 finalize 的 P1 PackageManifest。</li>
+    <li>只把 manifest 中列出的对象转为 published；不能扫描篇章内所有 approved 对象后整体发布。</li>
+    <li>发布前再次验证 PackageManifest、ECS 和业务对象哈希，发布后保存不可变发布事件。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>当前已复现仅有 approved Chapter、没有 PackageManifest 时，dry-run 仍能报告 <code>publishable: 1</code>。这意味着绕过 B2-B11 和 P1 也可能发布局部对象。</div>
+  <p><strong>验收：</strong>没有 P1 时 publishable 必须为 0 且命令失败；P1 完成后发布数量严格等于 manifest；包外 approved 对象保持 approved，不得被误发布。</p>
+</section>
+
+<section id="maintenance">
+  <h2>四、清理、校验和可视化操作台</h2>
+
+  <h3>4.1 飞书清理与本地历史</h3>
+  <pre><code>py -3 gigahistoria.py review compact `
+  --keep-completed-batches 1 `
+  --completed-retention-days 30 `
+  --model-run-retention-days 90 `
+  --dry-run
+
+py -3 gigahistoria.py review compact `
+  --keep-completed-batches 1 `
+  --completed-retention-days 30 `
+  --model-run-retention-days 90 `
+  --confirm</code></pre>
+  <p>飞书只保留待审核和最近一次已完成审核；完整审核事件保存在 <code>.gigahistoria/review_history</code>。需要继续补充 <code>control.db</code> 中 jobs、job_events、previews、ui_audit 的保留策略，并校验本地 ReviewQueue、ReviewBatch、ModelRun，而不只校验 14 类业务对象。</p>
+
+  <h3>4.2 可视化操作台需要修改</h3>
+  <ul>
+    <li>UI 所有写操作使用与 CLI 相同的 workflow lock，不以单线程线程池代替跨进程锁。</li>
+    <li>预览必须调用真实业务预检：StageGate、快照哈希、批次选择、reviewer、远端字段合同全部一致。</li>
+    <li>阶段页面展示“本地对象数、已规划、已发送、已决定、已回写、冲突、已完成、门禁状态”，并禁用不允许执行的下一步按钮。</li>
+    <li>将 `feishu_base_record_update_auth.png`、运行日志、<code>node_modules</code>、<code>__pycache__</code> 移出正式脚本交付清单或加入忽略规则。</li>
+  </ul>
+  <div class="risk"><strong>不修改的风险：</strong>UI 预览显示可执行，真正 dispatch 才失败；或 UI 与 CLI 同时写数据。控制台数据库长期累积，也会从“减轻飞书容量”转变为本地不可维护。</div>
+
+  <h3>4.3 网络和 ID 健壮性</h3>
+  <p><code>sync_feishu.py</code> 调用 lark 子进程需要超时、有限重试和分片级幂等日志，避免命令永久挂起并长期占锁。ReviewPlan ID 当前为秒级时间戳加短随机码，建议增加原子存在性检查或使用更强随机 ID。<code>vault_io.py::restore_snapshot</code> 必须验证快照中的目标路径始终位于仓库根目录内。</p>
+</section>
+
+<section id="order">
+  <h2>五、建议实施顺序与完成判据</h2>
+  <table>
+    <thead><tr><th>顺序</th><th>修改包</th><th>涉及脚本</th><th>完成判据</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><span class="badge p0">P0</span> StageGate 与零对象 waiver</td><td><code>review_workflow.py</code>、<code>gigahistoria.py</code>、<code>vault_io.py</code></td><td>缺失、未完成、不适用三种情况不再混淆</td></tr>
+      <tr><td>2</td><td><span class="badge p0">P0</span> 快照统一校验</td><td><code>evidence_workflow.py</code>、<code>assessment_workflow.py</code>、<code>package_workflow.py</code></td><td>篡改快照输入后 B8/B9/P1/Publish 全部拒绝</td></tr>
+      <tr><td>3</td><td><span class="badge p0">P0</span> Package 与 Publish 白名单</td><td><code>package_workflow.py</code>、<code>review_workflow.py</code></td><td>无 P1 时不可发布，发布集合等于 manifest</td></tr>
+      <tr><td>4</td><td><span class="badge p1">P1</span> 全局引用聚合与陈旧对象对账</td><td><code>generate_semantic_assets.py</code>、<code>generate_traceability.py</code>、<code>evidence_workflow.py</code></td><td>跨篇章运行顺序不改变 Entity/Term 全集引用</td></tr>
+      <tr><td>5</td><td><span class="badge p1">P1</span> 通用回写事务</td><td><code>review_workflow.py</code>、<code>vault_io.py</code></td><td>任意写入点失败都完整恢复并留下事件</td></tr>
+      <tr><td>6</td><td><span class="badge p1">P1</span> 锁、dispatch 状态和 UI 预检</td><td><code>gigahistoria.py</code>、<code>app/job_runner.py</code>、<code>app/services.py</code>、<code>sync_feishu.py</code></td><td>CLI/UI 互斥；远端失败无悬空 pending_review</td></tr>
+      <tr><td>7</td><td><span class="badge p2">P2</span> 保留策略与安全收尾</td><td><code>app/control_store.py</code>、<code>validate_assets.py</code>、<code>vault_io.py</code></td><td>本地控制数据可清理，快照恢复不能越界</td></tr>
+    </tbody>
+  </table>
+
+  <h3>5.1 项羽本纪修复后的完整重跑顺序</h3>
+  <ol>
+    <li>验证 B1 的批准内容哈希，写入 B1 StageGate。</li>
+    <li>依次送审、refresh、apply、finalize B2；完成后写 B2 Gate。</li>
+    <li>B3 的 3 批可自主分批送审，但全部完成后才写 B3 Gate。</li>
+    <li>依次完成 B4、B5、B6、B7，每一步均验证上游 Gate。</li>
+    <li>核对 EvidenceScope 的 required 来源，冻结 ECS 快照，生成和审核 B8。</li>
+    <li>B8 完成后从同一 ECS 生成并审核 B9。</li>
+    <li>审核 5 条 Term，完成 B10；ExternalCharacter 仅作为自动元数据校验。</li>
+    <li>B11 候选为 0 时写正式 waiver；以后出现候选则走归并审核和可回滚事务。</li>
+    <li>验证 B1-B11 与 ECS 后生成 PackageManifest，完成 P1 审核。</li>
+    <li>只发布 P1 manifest 列出的对象，保存发布事件，最后 compact 飞书工作台。</li>
+  </ol>
+
+  <div class="decision"><strong>最终判断：</strong>StageGate、快照一致性、P1 发布白名单、回写事务、生成残留对账和 CLI/UI 共用锁已经完成。项羽本纪现在具备可证明、可中断、可恢复、可分片重试和按交付清单发布的工作流；正式运行仍必须按 B1-B11 顺序完成 Gate，不得把试运行记录当作正式审定结果。</div>
+</section>
+<section id="corpus-preparation-v2">
+  <h2>B8 前新增强制步骤：EvidenceScope 句级语料准备</h2>
+  <p>B7 完成后，不直接建立 EvidenceSnapshot。先执行 <code>evidence corpus-prepare</code>，全量核对并重拆该 EvidenceScope 涉及的 Segment。无标点长注评使用软边界和 120 字硬上限；短句仍允许一条 Segment 对应一条 CorpusSegment。</p>
+  <p>执行顺序固定为：<code>corpus-prepare --dry-run</code> → <code>corpus-prepare --confirm</code> → <code>evidence index</code> → <code>evidence candidates</code> → B8 送审。受保护记录或旧快照依赖存在时禁止原地覆盖。</p>
+  <p>新的 EvidenceSnapshot 必须记录 <code>corpus_split_policy_version=2</code>，候选生成拒绝缺少该版本的旧快照。</p>
+  <p>审核回写的最近一次对象快照统一保存在 <code>.gigahistoria/review_latest</code>，完整历史保存在 <code>.gigahistoria/review_history</code>。</p>
+</section>
+</main>
+
+<footer>Gigahistoria · 项羽本纪分阶段实施说明 · 2026-07-29</footer>
+</body>
+</html>

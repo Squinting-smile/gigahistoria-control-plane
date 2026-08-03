@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>公网控制面与本机执行代理实现报告</title>
+  <style>
+    :root{color-scheme:light;--ink:#17212b;--muted:#5b6875;--line:#d8dee5;--paper:#fff;--band:#eef4f7;--accent:#087f5b;--warn:#a05a00}
+    *{box-sizing:border-box}body{margin:0;background:#f5f7f8;color:var(--ink);font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;letter-spacing:0}
+    header,main{max-width:1040px;margin:auto}header{padding:56px 24px 30px}main{background:var(--paper);padding:34px 42px 56px;border:1px solid var(--line);margin-bottom:48px}
+    h1{font-size:34px;margin:0 0 8px}h2{font-size:22px;margin:34px 0 12px;border-top:1px solid var(--line);padding-top:24px}h3{font-size:17px;margin:22px 0 8px}
+    p{margin:8px 0}.lead{font-size:18px;color:var(--muted)}code,pre{font-family:Consolas,monospace}code{background:var(--band);padding:2px 5px}pre{overflow:auto;background:#17212b;color:#f4f7f8;padding:16px}
+    table{width:100%;border-collapse:collapse;margin:12px 0}th,td{border:1px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}th{background:var(--band)}
+    .ok{color:var(--accent);font-weight:700}.warn{color:var(--warn);font-weight:700}ul{padding-left:22px}
+    @media(max-width:640px){header{padding:34px 18px 20px}main{padding:24px 18px;border-left:0;border-right:0}h1{font-size:27px}table{display:block;overflow-x:auto}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>公网控制面与本机执行代理</h1>
+  <p class="lead">实现与验证报告 · 2026-08-02</p>
+</header>
+<main>
+  <h2>一、目标与边界</h2>
+  <p>公网端负责用户、角色、任务、批准、结果和审计；本机仍是业务数据与脚本执行的唯一权威环境。公网端不能连接本地数据库，本机代理只主动发起出站 HTTPS 请求。</p>
+  <pre>公网浏览器 -> HTTPS / MFA -> 公网控制面 -> PostgreSQL
+                                         ^
+                                         | HMAC 签名的出站 HTTPS
+                                         |
+                              本机代理 -> 本地脚本与数据库</pre>
+
+  <h2>二、已实现组成</h2>
+  <table>
+    <tr><th>组件</th><th>位置</th><th>职责</th></tr>
+    <tr><td>公网控制面</td><td><code>92_control_plane</code></td><td>登录、角色、任务目录、审批、租约、结果、审计和 Web 界面</td></tr>
+    <tr><td>本机执行代理</td><td><code>91_scripts/app/remote_agent.py</code></td><td>校验签名和白名单、要求本机批准、调用既有服务、保存执行收据</td></tr>
+    <tr><td>代理 CLI</td><td><code>91_scripts/gigahistoria_agent.py</code></td><td>查看、批准、拒绝、执行、持续轮询和异常状态处置</td></tr>
+    <tr><td>部署配置</td><td><code>92_control_plane/Dockerfile</code><br><code>docker-compose.yml</code></td><td>公网服务与 PostgreSQL 的部署基线</td></tr>
+  </table>
+
+  <h2>三、任务安全状态</h2>
+  <p>只读任务经角色校验后可领取。写任务必须先由云端管理员批准，再由本机操作者明确批准；<code>maintenance.execute</code> 还要求与创建者不同的管理员批准。未知命令、任意 SQL、Shell、URL 和文件路径均被拒绝。</p>
+  <p>代理使用 HMAC-SHA256、时间戳与持久化 nonce 防重放。执行前先保存本地收据；若本地操作完成但结果上传失败，下次仅重传结果，不再次执行。执行中断且结果不确定时进入 <code>blocked_uncertain</code>，必须人工核验。</p>
+
+  <h2>四、验证结果</h2>
+  <table>
+    <tr><th>验证</th><th>结果</th></tr>
+    <tr><td>控制面单元与安全测试</td><td class="ok">8 项通过</td></tr>
+    <tr><td>既有脚本与代理全量回归</td><td class="ok">82 项通过</td></tr>
+    <tr><td>Python 编译、Ruff 关键规则、JavaScript 语法</td><td class="ok">通过</td></tr>
+    <tr><td>浏览器桌面与 390×844 移动端</td><td class="ok">登录、建任务、审批、用户停用通过；0 个控制台错误</td></tr>
+    <tr><td>真实本机代理闭环</td><td class="ok"><code>dashboard.snapshot</code> 成功，返回项羽本纪 1 章、221 个 Segment</td></tr>
+    <tr><td>原始语料完整性</td><td class="ok"><code>01_source</code> 6 个基线文件均未变化</td></tr>
+  </table>
+
+  <h2>五、部署前仍需完成</h2>
+  <ul>
+    <li><span class="warn">当前尚未公开部署。</span>必须准备域名、HTTPS、PostgreSQL、备份恢复和带 MFA 的身份代理。</li>
+    <li>当前机器未安装 Docker，因此本次无法实际构建容器或验证 PostgreSQL Compose 部署。</li>
+    <li>Git 仓库尚无提交与远端；提交前需配置真实作者姓名、邮箱，并确定远端仓库可见性。</li>
+    <li>公网语料上传仍保持隔离，不与控制任务 API 混合；后续需要对象存储与恶意软件扫描后再开放。</li>
+  </ul>
+
+  <h2>六、常用命令</h2>
+  <pre>cd D:\Gigahistoria\91_scripts
+py -3 gigahistoria_agent.py pending
+py -3 gigahistoria_agent.py approve JOB_xxx
+py -3 gigahistoria_agent.py once
+py -3 gigahistoria_agent.py run --interval 10</pre>
+  <p>公网端的开发、生产配置和故障恢复步骤，以 <code>D:\Gigahistoria\92_control_plane\README.md</code> 为准。</p>
+</main>
+</body>
+</html>

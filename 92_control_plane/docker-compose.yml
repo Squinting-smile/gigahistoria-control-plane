@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: gigahistoria
+      POSTGRES_USER: gigahistoria
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - control-plane-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gigahistoria"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  control-plane:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CONTROL_PLANE_ENV: production
+      CONTROL_PLANE_DATABASE_URL: ${CONTROL_PLANE_DATABASE_URL:?set an URL-encoded PostgreSQL connection URL}
+      CONTROL_PLANE_PUBLIC_ORIGIN: ${CONTROL_PLANE_PUBLIC_ORIGIN:?set CONTROL_PLANE_PUBLIC_ORIGIN}
+      CONTROL_PLANE_SESSION_HOURS: ${CONTROL_PLANE_SESSION_HOURS:-8}
+      CONTROL_PLANE_SECURE_COOKIES: "true"
+      CONTROL_PLANE_BOOTSTRAP_ADMIN_EMAIL: ${CONTROL_PLANE_BOOTSTRAP_ADMIN_EMAIL:-}
+      CONTROL_PLANE_BOOTSTRAP_ADMIN_PASSWORD: ${CONTROL_PLANE_BOOTSTRAP_ADMIN_PASSWORD:-}
+      GIGAHISTORIA_AGENT_ID: ${GIGAHISTORIA_AGENT_ID:?set agent id}
+      GIGAHISTORIA_AGENT_SECRET: ${GIGAHISTORIA_AGENT_SECRET:?set agent secret}
+    ports:
+      - "127.0.0.1:8780:8780"
+
+volumes:
+  control-plane-db:

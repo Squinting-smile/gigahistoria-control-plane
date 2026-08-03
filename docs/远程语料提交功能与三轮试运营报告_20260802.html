@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>远程语料提交功能与三轮试运营报告</title>
+  <style>
+    :root{--ink:#17211b;--muted:#5f6c65;--line:#d8dfda;--paper:#f7f8f5;--white:#fff;--green:#176b47;--red:#a43b35;--amber:#9b6815}
+    *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.72 "Microsoft YaHei",sans-serif;letter-spacing:0}
+    header{background:#16251d;color:#fff;padding:48px max(24px,calc((100% - 1080px)/2));border-bottom:5px solid #48a678}
+    header p{margin:8px 0 0;color:#cbd8d0} main{max-width:1080px;margin:auto;padding:36px 24px 72px}
+    h1{font-size:32px;margin:0} h2{font-size:22px;margin:42px 0 14px;border-bottom:1px solid var(--line);padding-bottom:8px} h3{font-size:17px;margin:24px 0 8px}
+    p{margin:8px 0 14px}.lead{font-size:17px}.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:24px 0}
+    .metric{background:var(--white);border:1px solid var(--line);padding:16px;border-radius:6px}.metric strong{display:block;font-size:25px;color:var(--green)}.metric span{color:var(--muted)}
+    table{width:100%;border-collapse:collapse;background:var(--white);margin:12px 0 20px}th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}th{background:#edf2ee}
+    code{font-family:Consolas,monospace;background:#edf0ed;padding:2px 5px;border-radius:3px}pre{background:#15231c;color:#e8f2ec;padding:15px;overflow:auto;border-radius:5px}
+    .ok,.warn{border-left:4px solid var(--green);background:#eaf4ee;padding:12px 14px;margin:14px 0}.warn{border-color:var(--amber);background:#fff6df}.danger{color:var(--red)}
+    ul,ol{padding-left:22px}.flow{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}.flow span{border:1px solid var(--line);background:#fff;padding:8px 11px;border-radius:4px}.flow b{align-self:center;color:var(--muted)}
+    footer{color:var(--muted);border-top:1px solid var(--line);padding-top:16px;margin-top:48px}@media(max-width:760px){.summary{grid-template-columns:1fr 1fr}h1{font-size:26px}}
+  </style>
+</head>
+<body>
+<header><h1>远程语料提交功能与三轮试运营报告</h1><p>Gigahistoria 可视化操作台 · 2026-08-02</p></header>
+<main>
+  <p class="lead">本次改造允许受邀贡献者通过 Tailscale 远程补充原始语料，但不授予脚本、管理员操作台或正式语料目录权限。上传先进入隔离区，只有管理员预演并确认接收后，才以事务方式进入本地权威数据。</p>
+  <div class="summary">
+    <div class="metric"><strong>3</strong><span>轮独立试运营</span></div>
+    <div class="metric"><strong>77</strong><span>Python 测试通过</span></div>
+    <div class="metric"><strong>8922</strong><span>基线文件哈希一致</span></div>
+    <div class="metric"><strong>0</strong><span>测试数据残留</span></div>
+  </div>
+
+  <h2>一、功能边界</h2>
+  <div class="flow"><span>管理员创建入口</span><b>→</b><span>贡献者上传到隔离区</span><b>→</b><span>脚本机器检查</span><b>→</b><span>管理员预演</span><b>→</b><span>确认接收或驳回</span></div>
+  <ul>
+    <li>管理员令牌与贡献者令牌完全分离；贡献者令牌在数据库中只保存 SHA-256 哈希。</li>
+    <li>贡献者只能查看、上传和撤回自己的记录，不能访问管理员 API、其他贡献者记录或正式目录。</li>
+    <li>支持 <code>.txt</code>、<code>.md</code>、<code>.pdf</code>、<code>.docx</code>，上传上限 50 MB，提取文本上限 20 MB。</li>
+    <li>正式接收固定生成 3 个对象，任一步失败都会恢复接收前快照。</li>
+  </ul>
+  <pre>raw/&lt;史料名称&gt;.txt
+01_source/&lt;史料名称&gt;.md
+00_inbox/YYYYMM/submission_&lt;submission_id&gt;.md</pre>
+
+  <h2>二、页面按钮与实际操作</h2>
+  <table>
+    <thead><tr><th>页面</th><th>按钮</th><th>脚本动作</th><th>是否修改正式数据</th></tr></thead>
+    <tbody>
+      <tr><td>管理员 / 语料提交</td><td>创建入口</td><td>生成贡献者 ID 与随机令牌；数据库只保存令牌哈希，完整链接仅展示一次。</td><td>否</td></tr>
+      <tr><td>管理员 / 语料提交</td><td>复制链接</td><td>复制贡献者专用 <code>/submit</code> 地址；HTTP 环境使用兼容回退复制。</td><td>否</td></tr>
+      <tr><td>管理员 / 语料提交</td><td>停用</td><td>将贡献者状态改为 <code>disabled</code>，后续请求立即失效。</td><td>否</td></tr>
+      <tr><td>贡献者 /submit</td><td>提交检查</td><td>保存隔离文件，校验元数据、类型、大小、结构、文本、哈希重复和恶意软件扫描。</td><td>否</td></tr>
+      <tr><td>贡献者 /submit</td><td>刷新</td><td>重新读取本人身份和本人提交列表。</td><td>否</td></tr>
+      <tr><td>贡献者 /submit</td><td>撤回</td><td>仅允许本人将待接收或机器检查失败记录改为 <code>withdrawn</code>。</td><td>否</td></tr>
+      <tr><td>管理员 / 语料提交</td><td>预演接收</td><td>复核状态、当前哈希、目标冲突和机器检查，展示 3 个预期路径及影响量。</td><td>否</td></tr>
+      <tr><td>通用确认框</td><td>确认执行</td><td>重新核对预演令牌、输入指纹和影响量，事务性写入 3 个正式对象。</td><td>是</td></tr>
+      <tr><td>管理员 / 语料提交</td><td>预演驳回</td><td>预演状态变化；确认后保存处理人和意见并标记 <code>rejected</code>。</td><td>仅控制数据库</td></tr>
+    </tbody>
+  </table>
+
+  <h2>三、机器检查</h2>
+  <table>
+    <thead><tr><th>检查</th><th>规则</th><th>失败后行为</th></tr></thead>
+    <tbody>
+      <tr><td>文件与元数据</td><td>文件名清洗、扩展名白名单、50 MB 上限、名称与版权确认必填。</td><td>拒绝创建提交。</td></tr>
+      <tr><td>文本提取</td><td>TXT/MD 使用 UTF-8；PDF 使用 pypdf；DOCX 使用 python-docx，并限制 ZIP 展开体积。</td><td>状态为 <code>machine_check_failed</code>，不能接收。</td></tr>
+      <tr><td>重复与篡改</td><td>上传时计算 SHA-256；接收前再次计算并检查同哈希记录和目标路径。</td><td>阻断接收预演或执行。</td></tr>
+      <tr><td>恶意软件</td><td>调用 Windows Defender；超时或明确扫描失败会记录原因。</td><td>管理员看到明确检查结果。</td></tr>
+    </tbody>
+  </table>
+  <div class="warn"><strong>当前机器限制：</strong>Windows Defender 报告产品已禁用，因此扫描状态为 <code>unavailable / product_disabled</code>。系统仍强制完成文本提取、结构、重复和路径检查，并在管理员端显示警告；建议正式扩大开放范围前启用 Defender，或接入另一套扫描引擎。</div>
+
+  <h2>四、三轮试运营</h2>
+  <h3>第一轮：隔离后端测试</h3>
+  <p>在临时资料库中验证上传、重复拦截、路径穿越拦截、文件篡改拦截、贡献者隔离、停用和完整接收事务。新增测试文件共 5 项，全部通过；接收后只生成约定的 3 个路径。</p>
+  <h3>第二轮：真实 Tailscale API</h3>
+  <p>从 MagicDNS 地址完成贡献者认证、上传、本人列表、管理员接收预演、撤回和停用。重复内容换名提交被正确拦截。试验中发现 Defender 被禁用时跳过文本提取的问题，已修复为“无论扫描引擎是否可用都必须完成文本提取”，并增加 <code>acceptance_allowed</code> 独立判定。</p>
+  <h3>第三轮：真实浏览器操作</h3>
+  <p>使用 Playwright 从贡献者页面填写全部字段、选择文件、勾选权利确认并提交；管理员页面能够看到提交、检查结果和 3 个接收路径。首次发现非 HTTPS 页面缺少 <code>navigator.clipboard</code>，已加入隐藏文本框复制回退；复测显示“贡献者链接已复制”，浏览器控制台 0 错误、0 警告。</p>
+  <div class="ok"><strong>清理结果：</strong>三轮试运营结束后，临时贡献者 0、临时提交 0、上传缓存文件 0；真实资料库没有生成测试用 <code>raw</code>、<code>01_source</code> 或 <code>00_inbox</code> 正式记录。</div>
+
+  <h2>五、代码冗余与质量检查</h2>
+  <table>
+    <thead><tr><th>检查</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td><code>ruff F401/F811/F841</code></td><td>清理 3 个未使用导入和 2 个无效局部赋值后通过。</td></tr>
+      <tr><td><code>vulture --min-confidence 90</code></td><td>清理 3 个测试替身未使用参数后，无高置信度死代码。</td></tr>
+      <tr><td>AST 重复定义扫描</td><td>全部 Python 文件可解析，无同文件顶层函数或类重复定义。</td></tr>
+      <tr><td>精确文件与函数体哈希扫描</td><td>重复 Python 文件 0，重复函数实现 0。</td></tr>
+      <tr><td><code>pip check</code></td><td>Python 依赖无损坏。</td></tr>
+      <tr><td><code>npm ls</code> / <code>npm dedupe --dry-run</code></td><td>依赖树完整，无可去重依赖。</td></tr>
+      <tr><td><code>npm run lint</code></td><td>TypeScript 工程检查通过。</td></tr>
+      <tr><td><code>python -m compileall</code></td><td>全部 Python 模块编译通过。</td></tr>
+      <tr><td><code>python -m pytest -q</code></td><td>77 项全部通过，用时 2.53 秒。</td></tr>
+      <tr><td><code>npm run build</code></td><td>Vite 生产构建成功，1579 个模块完成转换。</td></tr>
+    </tbody>
+  </table>
+  <p>冗余处理采用保守范围：只删除工具能够确定且人工复核无副作用的导入、赋值和测试参数；没有为了统一风格重写既有状态机、飞书工作流或数据生成逻辑。</p>
+
+  <h2>六、业务数据完整性</h2>
+  <p>以 <code>RUN_20260729_FULL_TRIAL_001/snapshots/50_report_generated.json</code> 为基线逐文件重算 SHA-256：</p>
+  <table><tbody><tr><th>基线文件</th><td>8922</td><th>未变化</th><td>8922</td></tr><tr><th>发生变化</th><td>0</td><th>删除</th><td>0</td></tr></tbody></table>
+  <p>当前服务健康检查结果：本机回环 API <code>200</code>、Tailscale MagicDNS API <code>200</code>、远程 <code>/submit</code> 页面 <code>200</code>。</p>
+
+  <h2>七、主要代码变更</h2>
+  <ul>
+    <li><code>91_scripts/app/submission_service.py</code>：上传检查、提取、接收事务和撤回规则。</li>
+    <li><code>91_scripts/app/control_store.py</code>：贡献者与提交控制表、令牌哈希和状态读写。</li>
+    <li><code>91_scripts/app/main.py</code>：管理员 API、贡献者隔离 API 与 <code>/submit</code> 路由。</li>
+    <li><code>91_scripts/ui/src/SubmissionPortal.tsx</code>：贡献者上传页面。</li>
+    <li><code>91_scripts/ui/src/App.tsx</code>：管理员创建入口、检查、接收和驳回界面。</li>
+    <li><code>91_scripts/test_submission_workflow.py</code>：权限、重复、篡改、撤回与事务测试。</li>
+  </ul>
+
+  <h2>八、结论</h2>
+  <p>该功能已满足“远程人员可补充原始语料、正式资料库仍由本机管理员控制”的目标。权限隔离、预演确认、事务回滚、重复检测和审计链路均已落地；三轮试运营和全量回归通过。当前唯一需要运维侧补强的是本机恶意软件扫描引擎。</p>
+  <footer>报告生成日期：2026-08-02 · 业务权威源：D:\Gigahistoria 本地 Markdown 与 .gigahistoria 控制数据</footer>
+</main>
+</body>
+</html>

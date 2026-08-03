@@ -1,0 +1,25 @@
+{
+  "data_base_token": "BASE_DATA_TOKEN",
+  "review_base_token": "BASE_REVIEW_TOKEN",
+  "data_tables": {
+    "00_inbox": "TABLE_ID",
+    "01_source": "TABLE_ID",
+    "02_source_file": "TABLE_ID",
+    "03_chapter": "TABLE_ID",
+    "04_segment": "TABLE_ID",
+    "05_corpus_segment": "TABLE_ID",
+    "06_element": "TABLE_ID",
+    "07_entity": "TABLE_ID",
+    "08_evidence": "TABLE_ID",
+    "09_confidence_assessment": "TABLE_ID",
+    "10_relation": "TABLE_ID",
+    "11_term": "TABLE_ID",
+    "12_package_manifest": "TABLE_ID",
+    "14_external_character": "TABLE_ID"
+  },
+  "review_tables": {
+    "review_queue": "TABLE_ID",
+    "review_batch": "TABLE_ID",
+    "model_run": "TABLE_ID"
+  }
+}

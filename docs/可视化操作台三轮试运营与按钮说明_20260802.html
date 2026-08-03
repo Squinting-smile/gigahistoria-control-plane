@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>可视化操作台三轮试运营与按钮说明（2026-08-02）</title>
+  <style>
+    :root { color-scheme: light; --ink:#18211f; --muted:#62706c; --line:#d8dfdc; --bg:#f5f7f6; --paper:#fff; --green:#176b50; --amber:#9a5b00; --red:#a13232; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.7 "Microsoft YaHei", sans-serif; }
+    main { width:min(1180px, calc(100% - 32px)); margin:32px auto 72px; }
+    header, section { background:var(--paper); border:1px solid var(--line); border-radius:8px; padding:24px 28px; margin-bottom:16px; }
+    h1 { margin:0 0 8px; font-size:28px; letter-spacing:0; }
+    h2 { margin:0 0 14px; font-size:21px; letter-spacing:0; }
+    h3 { margin:20px 0 8px; font-size:17px; letter-spacing:0; }
+    p { margin:7px 0; }
+    .lead { color:var(--muted); font-size:16px; }
+    .facts { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; margin-top:18px; }
+    .fact { border-left:4px solid var(--green); background:#f4faf7; padding:10px 12px; }
+    .fact strong { display:block; font-size:20px; }
+    table { width:100%; border-collapse:collapse; margin:10px 0 18px; table-layout:fixed; }
+    th, td { border:1px solid var(--line); padding:9px 10px; text-align:left; vertical-align:top; overflow-wrap:anywhere; }
+    th { background:#edf2f0; }
+    th:nth-child(1) { width:16%; } th:nth-child(2) { width:28%; } th:nth-child(3) { width:34%; } th:nth-child(4) { width:22%; }
+    code { background:#edf2f0; padding:1px 5px; border-radius:4px; }
+    .ok { color:var(--green); font-weight:700; }
+    .warn { color:var(--amber); font-weight:700; }
+    .block { color:var(--red); font-weight:700; }
+    ul { padding-left:22px; }
+    @media (max-width:800px) { .facts { grid-template-columns:1fr 1fr; } table { table-layout:auto; } th:nth-child(n) { width:auto; } }
+  </style>
+</head>
+<body><main>
+  <header>
+    <h1>可视化操作台三轮试运营与按钮说明</h1>
+    <p class="lead">试运营日期：2026-08-02。范围：本地生成、Evidence、ReviewPlan、审核回写、回滚、发布与清理。三轮均以“先预演、核对影响量、不确认写入”为原则，业务数据未被改写。</p>
+    <div class="facts">
+      <div class="fact"><strong>3 轮</strong>真实浏览器试运营</div>
+      <div class="fact"><strong>71 项</strong>后端与工作流测试通过</div>
+      <div class="fact"><strong>8,922</strong>业务文件前后一致</div>
+      <div class="fact"><strong>0</strong>新增、删除或改动业务文件</div>
+    </div>
+  </header>
+
+  <section>
+    <h2>一、三轮试运营结论</h2>
+    <h3>第一轮：全按钮走查与风险发现</h3>
+    <p>逐页点击所有主操作并查看预演结果。发现已应用的审核计划仍可尝试重新送审、旧 Evidence 快照被误判为当前规则完整、历史记录字段别名导致回滚按钮不可用，以及受保护语料重拆仅提示风险但仍可确认等问题。</p>
+    <h3>第二轮：状态机与回滚复测</h3>
+    <p>修复后复测：<code>applied</code> 计划只能归档，不能送审、拉取、应用或取消；旧拆分策略快照显示“需重建”；历史事件 ID 正常显示，回滚预演能恢复对应事务快照；非法 reviewer ID 会在送审前被拒绝。</p>
+    <h3>第三轮：输入、范围切换与最终回归</h3>
+    <p>验证非法 JSON、来源切换、空作业列表、长时检查和 CorpusSegment 保护锁。非法 EvidenceScope JSON 不会发请求；来源切换立即清空旧统计并显示“正在加载范围”；无作业时“作业”不可点；存在 468 条受保护记录时，重拆确认按钮被硬性锁定。</p>
+  </section>
+
+  <section>
+    <h2>二、全局控件</h2>
+    <table><thead><tr><th>按钮或控件</th><th>点击后的操作</th><th>数据影响与限制</th><th>本次结果</th></tr></thead><tbody>
+      <tr><td>流程总览</td><td>切换到范围统计、阶段状态和最近作业页面。</td><td>只读，不写本地或飞书。</td><td class="ok">正常</td></tr>
+      <tr><td>本地生成</td><td>进入 Source 登记、基础可追溯层和语义对象生成入口。</td><td>页面切换本身只读。</td><td class="ok">正常</td></tr>
+      <tr><td>证据索引</td><td>进入 EvidenceScope、句级语料准备、索引、候选、评估和封装入口。</td><td>页面切换本身只读。</td><td class="ok">正常</td></tr>
+      <tr><td>审核计划</td><td>进入 ReviewPlan 创建、批次选择、送审、拉取、应用和归档入口。</td><td>按钮是否可用由计划和批次状态决定。</td><td class="ok">正常</td></tr>
+      <tr><td>历史与回滚</td><td>加载最近 200 条本地审核历史和可回滚事件。</td><td>只读；只有点击具体“回滚”并二次确认才写入。</td><td class="ok">事件 ID 已修复</td></tr>
+      <tr><td>系统维护</td><td>进入完整性检查、发布和工作台清理入口。</td><td>发布、清理必须先预演。</td><td class="ok">正常</td></tr>
+      <tr><td>史籍来源下拉框</td><td>切换当前操作范围的 Source。</td><td>只读查询；切换时先清空旧统计，防止把旧数字误认成新来源。</td><td class="ok">切换《史记正义》正确</td></tr>
+      <tr><td>篇章下拉框</td><td>进一步限定当前 Chapter。</td><td>只读查询；后续预演继承该范围。</td><td class="ok">正常</td></tr>
+      <tr><td>刷新当前范围</td><td>重新扫描本地对象、审核计划和 Evidence 状态。</td><td>只读；扫描期间显示加载状态。</td><td class="ok">正常，约 15 秒</td></tr>
+      <tr><td>作业</td><td>打开最近后台作业抽屉。</td><td>没有作业时禁用。</td><td class="ok">当前 0 项，已禁用</td></tr>
+      <tr><td>通知关闭</td><td>关闭页面顶部的成功、警告或错误提示。</td><td>仅影响界面。</td><td class="ok">正常</td></tr>
+    </tbody></table>
+  </section>
+
+  <section>
+    <h2>三、本地生成页</h2>
+    <table><thead><tr><th>按钮或控件</th><th>点击后的操作</th><th>数据影响与限制</th><th>本次结果</th></tr></thead><tbody>
+      <tr><td>处理上限</td><td>限定本次生成最多处理多少对象。</td><td>参数控件，不单独写数据。</td><td class="ok">正常</td></tr>
+      <tr><td>预演登记</td><td>扫描 <code>01_source</code>，预演 IngestionBatch、Source 和原始文件登记。</td><td>打开预演弹窗；确认后才后台写本地。</td><td><span class="ok">影响量 13</span>：1 批次、6 Source、6 原始文件</td></tr>
+      <tr><td>预演生成（基础可追溯层）</td><td>预演 SourceFile、Chapter、Segment、CorpusSegment 的生成或更新。</td><td>已审定或已发布对象不可被覆盖。</td><td class="block">当前因 published 对象被安全阻断</td></tr>
+      <tr><td>预演生成（语义对象层）</td><td>预演 Element、Entity、Relation、Term 的生成或更新。</td><td>确认后才写入；受保护对象不可覆盖。</td><td><span class="ok">影响量 2,120</span>：1,350 Element、714 Entity、51 Relation、5 Term</td></tr>
+    </tbody></table>
+  </section>
+
+  <section>
+    <h2>四、证据索引页</h2>
+    <table><thead><tr><th>按钮或控件</th><th>点击后的操作</th><th>数据影响与限制</th><th>本次结果</th></tr></thead><tbody>
+      <tr><td>新建范围</td><td>展开 EvidenceScope JSON 编辑区。</td><td>只打开编辑器，不写文件。</td><td class="ok">正常</td></tr>
+      <tr><td>EvidenceScope JSON</td><td>编辑目标篇章、相关史籍、注评来源和阈值等范围。</td><td>语法错误会在前端拦截，不发送请求。</td><td class="ok">输入 <code>{</code> 被正确拒绝</td></tr>
+      <tr><td>预演范围/覆盖率</td><td>校验 JSON，计算 scope ID、目标范围、来源覆盖和缺口。</td><td>预演不落盘；确认后创建或更新本地 EvidenceScope。</td><td><span class="ok">影响量 1</span></td></tr>
+      <tr><td>范围列表行</td><td>选中既有 EvidenceScope，并加载其快照状态。</td><td>只读选择。</td><td class="ok">正常</td></tr>
+      <tr><td>准备句级语料</td><td>在匹配 Evidence 前，预演把相关 Segment 全部拆成句级 CorpusSegment。</td><td>如存在已审核/发布语料或旧快照，确认按钮硬锁，必须先处理保护对象与快照。</td><td><span class="block">阻断</span>：362 Segment；现 609、目标 927；150 段需变更；468 条受保护</td></tr>
+      <tr><td>构建索引快照</td><td>在句级语料完整后，建立来源篇章定位和检索快照。</td><td>所有范围内 Segment 必须完成当前版本句级拆分。</td><td class="block">150 个 Segment 尚未完整拆分</td></tr>
+      <tr><td>生成候选</td><td>基于当前索引快照，为目标对象生成 EvidenceCandidate。</td><td>快照必须完整且拆分策略版本为当前版本。</td><td class="block">旧快照需重建，按钮禁用</td></tr>
+      <tr><td>置信评估</td><td>对候选证据生成 ConfidenceAssessment。</td><td>依赖当前候选和可写对象；已发布评估不可覆盖。</td><td class="block">旧快照且对象已发布，按钮禁用</td></tr>
+      <tr><td>证据封装</td><td>将合格 Evidence、来源定位和评估封装为待审对象。</td><td>依赖前序阶段完整；已发布 Evidence 不可覆盖。</td><td class="block">旧快照且对象已发布，按钮禁用</td></tr>
+      <tr><td>迁移哈希</td><td>预演把 CorpusSegment 哈希升级到当前策略。</td><td>确认后仅更新需要迁移的记录。</td><td><span class="ok">扫描 609，需变更 0</span>；策略 2→2</td></tr>
+      <tr><td>阈值</td><td>设置候选或评估使用的分数门槛。</td><td>参数控件，不单独写数据。</td><td class="ok">正常</td></tr>
+    </tbody></table>
+  </section>
+
+  <section>
+    <h2>五、审核计划页</h2>
+    <table><thead><tr><th>按钮或控件</th><th>点击后的操作</th><th>数据影响与限制</th><th>本次结果</th></tr></thead><tbody>
+      <tr><td>阶段选择</td><td>选择 B1-B11 中要建立 ReviewPlan 的阶段。</td><td>只设置参数。</td><td class="ok">正常</td></tr>
+      <tr><td>审核批大小</td><td>设置每个逻辑 ReviewBatch 的对象数量，默认按设计为 500。</td><td>与飞书 API 的 200 条技术分片不同；不单独写数据。</td><td class="ok">正常</td></tr>
+      <tr><td>预演计划</td><td>按当前范围和阶段计算 ReviewPlan、批次数和依赖。</td><td>确认后才保存本地计划，不会自动送飞书。</td><td class="warn">当前 B1 对象均已 published，无可计划对象</td></tr>
+      <tr><td>刷新计划</td><td>重新读取本地 ReviewPlan 列表和状态。</td><td>只读。</td><td class="ok">正常</td></tr>
+      <tr><td>计划列表行</td><td>选中一个 ReviewPlan，显示批次和允许的操作。</td><td>只读选择。</td><td class="ok">已选 applied 计划复测</td></tr>
+      <tr><td>批次数字按钮</td><td>把对应批次写入“批次选择”输入框。</td><td>只设置参数。</td><td class="ok">正常</td></tr>
+      <tr><td>批次选择</td><td>支持 <code>1,3,5-7</code>，用于精确选择送审或回写批次。</td><td>格式和存在性在预演时校验。</td><td class="ok">正常</td></tr>
+      <tr><td>Reviewer ID</td><td>指定飞书审核人。</td><td>送审、刷新、应用和收口时，非空值必须为 <code>ou_</code> 开头。</td><td class="ok">非法 ID 已正确拦截</td></tr>
+      <tr><td>推送审核</td><td>检查 B1-B11 依赖、数据同步、快照和哈希后，将选定逻辑批次分片写入 ReviewQueue。</td><td>只允许 planned/partial/受阻可重试状态；applied/cancelled/archived 不可重推。</td><td class="ok">applied 计划按钮禁用；后端直调亦返回 400</td></tr>
+      <tr><td>拉取结果</td><td>读取飞书 ReviewQueue 的人工决定和意见，保存本地审核历史。</td><td>仅 dispatched/reviewing/review_completed/partial 可用；不会越过人工决定。</td><td class="ok">状态锁正常</td></tr>
+      <tr><td>应用结果</td><td>对 review_completed 批次先保存事务快照，再把审定内容写回本地业务对象。</td><td>只有 review_completed 可用；支持后续按事件回滚。</td><td class="ok">applied 计划不可重复应用</td></tr>
+      <tr><td>完成并收口</td><td>刷新审核结果并应用可应用的决定，收口完成批次。</td><td>仅审核中或已完成类状态可用。</td><td class="ok">状态锁正常</td></tr>
+      <tr><td>取消计划</td><td>取消未终态计划，回收其待审工作台记录并恢复本地状态。</td><td>applied/cancelled/archived 不可取消；作用于整个计划。</td><td class="ok">applied 计划已禁用</td></tr>
+      <tr><td>归档计划</td><td>把已应用、已取消或已完成的计划标记为 archived。</td><td>只允许终态计划；不删除本地审核历史。</td><td class="ok">当前 applied 计划仅此操作可用</td></tr>
+    </tbody></table>
+  </section>
+
+  <section>
+    <h2>六、历史、系统和通用弹窗</h2>
+    <table><thead><tr><th>按钮或控件</th><th>点击后的操作</th><th>数据影响与限制</th><th>本次结果</th></tr></thead><tbody>
+      <tr><td>刷新历史</td><td>重新读取最近 200 条本地审核事件。</td><td>只读。</td><td class="ok">正常显示 review_event_id</td></tr>
+      <tr><td>回滚</td><td>预演指定事件的事务快照恢复范围。</td><td>只有存在快照的事件可用；确认后恢复受影响文件，并记录新的回滚事件。</td><td><span class="ok">首条预演影响量 1</span>，可恢复 1 个文件；本次取消未执行</td></tr>
+      <tr><td>立即检查</td><td>执行本地文件、字段、引用和状态完整性检查。</td><td>只读检查；当前同步扫描时间较长。</td><td><span class="ok">8,922 个 notes，invalid 0，fixed 0</span>，约 2 分钟</td></tr>
+      <tr><td>预演发布</td><td>寻找 approved 且 delivered 的 PackageManifest，计算发布影响。</td><td>没有满足条件的封装时拒绝执行。</td><td class="block">当前无可发布 PackageManifest</td></tr>
+      <tr><td>预演清理</td><td>预演回收飞书 ReviewQueue，只保留待审和最近一次审核记录。</td><td>本地 <code>.gigahistoria/review_history</code> 不删除；确认后才清理远端。</td><td class="ok">当前候选、删除、保护等计数均为 0</td></tr>
+      <tr><td>弹窗关闭 / 取消</td><td>关闭预演结果，不执行写入。</td><td>预演令牌不被提交。</td><td class="ok">三轮均用于保护业务数据</td></tr>
+      <tr><td>确认执行</td><td>提交预演令牌和影响量，启动对应后台作业。</td><td>必须与刚才的预演完全一致；安全阻断时按钮显示“存在安全阻断”并禁用。</td><td class="ok">Corpus 重拆锁已验证</td></tr>
+      <tr><td>作业行</td><td>打开某个后台作业的状态、进度和事件日志。</td><td>只读。</td><td class="ok">逻辑正常；当前无作业</td></tr>
+      <tr><td>作业抽屉刷新</td><td>重新获取所选作业的最新状态和日志。</td><td>只读。</td><td class="ok">正常</td></tr>
+      <tr><td>作业抽屉关闭</td><td>关闭后台作业详情。</td><td>不停止后台作业。</td><td class="ok">正常</td></tr>
+    </tbody></table>
+  </section>
+
+  <section>
+    <h2>七、修复与剩余事项</h2>
+    <p><strong>本轮已闭环：</strong>审核操作状态机、Reviewer ID 校验、旧 Evidence 策略识别、历史事件 ID 兼容、回滚预演、受保护语料重拆硬锁、空作业按钮、来源切换防旧统计闪现、长时检查忙碌提示。</p>
+    <p><strong>当前合理阻断：</strong>Evidence 相关来源尚有 150 个 Segment 未按当前规则完成句级拆分，同时有 468 条 CorpusSegment 受审核/发布保护并存在旧快照。因此“准备句级语料”不能直接执行，需先建立迁移方案和新快照，不能绕过锁。</p>
+    <p><strong>剩余 P2 性能项：</strong>范围扫描约 15 秒、完整性检查约 2 分钟。界面已有加载反馈且不会误操作，但后续可把两者改为可取消的后台作业，并增加阶段进度。基础可追溯层的保护错误也可进一步改为结构化差异清单，便于判断哪些对象被锁。</p>
+    <p><strong>最终判断：</strong>当前操作台的状态约束和写入防护已适合继续受控试运行；Evidence 链路需要先处理受保护句级语料与旧快照，不能直接进入候选生成。</p>
+  </section>
+</main></body></html>

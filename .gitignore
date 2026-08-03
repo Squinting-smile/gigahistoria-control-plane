@@ -1,0 +1,63 @@
+# Local business data and generated knowledge layers
+/raw/
+/00_inbox/
+/01_source/
+/02_source_file/
+/03_chapter/
+/04_segment/
+/05_corpus_segment/
+/06_element/
+/07_entity/
+/08_evidence/
+/09_confidence_assessment/
+/10_relation/
+/11_term/
+/12_package_manifest/
+/13_review/
+/14_external_character/
+/15_model_run/
+/99_archive/
+/output/
+
+# Runtime state, local application data, and credentials
+/.gigahistoria/
+/.obsidian/
+/.claude/
+/.claudian/
+/.playwright-cli/
+/.pytest_cache/
+**/.env
+**/.env.*
+!**/.env.example
+**/*secret*
+**/*credential*
+**/*token*
+**/*auth*.png
+**/*.db
+**/*.sqlite*
+**/*.jsonl
+**/*.log
+
+# Python caches and local environments
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.venv/
+**/venv/
+**/*.py[cod]
+
+# Frontend dependencies and generated build output
+**/node_modules/
+**/dist/
+**/*.tsbuildinfo
+/91_scripts/ui/vite.config.js
+/91_scripts/ui/vite.config.d.ts
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+*.swp

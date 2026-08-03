@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Gigahistoria 控制面</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main id="login-view" class="login-shell">
+    <form id="login-form" class="login-panel">
+      <div class="brand"><strong>Gigahistoria</strong><span>PUBLIC CONTROL PLANE</span></div>
+      <h1>远程操作登录</h1>
+      <label><span>邮箱</span><input id="login-email" type="email" autocomplete="username" required></label>
+      <label><span>密码</span><input id="login-password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">登录</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand"><strong>Gigahistoria</strong><span>公网控制面</span></div>
+      <div class="identity"><span id="identity"></span><button id="refresh" class="icon" title="刷新" aria-label="刷新">↻</button><button id="logout" class="secondary">退出</button></div>
+    </header>
+    <nav class="tabs" aria-label="控制面导航">
+      <button data-view="jobs" class="active">任务</button>
+      <button data-view="users" id="users-tab">用户</button>
+    </nav>
+    <main class="workspace">
+      <div id="notice" class="notice" hidden></div>
+      <section id="jobs-view">
+        <div class="page-heading"><div><span class="eyebrow">SIGNED JOB QUEUE</span><h1>远程任务</h1></div><span class="agent-note">本机代理主动领取 · 写操作需本机批准</span></div>
+        <div class="job-layout">
+          <section class="composer">
+            <h2>创建任务</h2>
+            <label><span>允许的操作</span><select id="operation"></select></label>
+            <div id="operation-meta" class="operation-meta"></div>
+            <label><span>参数 JSON</span><textarea id="payload" spellcheck="false">{}</textarea></label>
+            <button id="create-job" class="primary">创建任务</button>
+          </section>
+          <section class="queue">
+            <div class="section-title"><h2>任务队列</h2><span id="job-count"></span></div>
+            <div class="table-wrap"><table><thead><tr><th>任务</th><th>操作</th><th>风险</th><th>状态</th><th>动作</th></tr></thead><tbody id="jobs-body"></tbody></table></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="users-view" hidden>
+        <div class="page-heading"><div><span class="eyebrow">ACCESS CONTROL</span><h1>用户与角色</h1></div></div>
+        <div class="user-layout">
+          <form id="user-form" class="composer">
+            <h2>创建用户</h2>
+            <label><span>邮箱</span><input id="user-email" type="email" autocomplete="off" required></label>
+            <label><span>显示名称</span><input id="user-name" autocomplete="off" required></label>
+            <label><span>角色</span><select id="user-role"><option>viewer</option><option>contributor</option><option>reviewer</option><option>operator</option><option>admin</option></select></label>
+            <label><span>初始密码</span><input id="user-password" type="password" minlength="12" autocomplete="new-password" required></label>
+            <button class="primary" type="submit">创建用户</button>
+          </form>
+          <section class="queue"><div class="section-title"><h2>当前用户</h2></div><div class="table-wrap"><table><thead><tr><th>用户</th><th>邮箱</th><th>角色</th><th>状态</th><th>动作</th></tr></thead><tbody id="users-body"></tbody></table></div></section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
