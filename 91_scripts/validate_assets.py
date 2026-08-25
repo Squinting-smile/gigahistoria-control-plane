@@ -25,7 +25,8 @@ from settings import (
     VAULT_ROOT,
     normalize_select_value,
 )
-from sync_feishu import LarkClient, LarkError, LiveField
+from sync_feishu import LarkError, LiveField
+from review_platform import ReviewPlatformClient, create_review_client
 from vault_io import iter_notes, read_note, sha256_text, write_note
 
 
@@ -50,7 +51,7 @@ TEXT_FIELDS_WITHOUT_ASCII = {
 }
 
 
-def schema_check(client: LarkClient) -> tuple[int, dict[str, dict[str, LiveField]]]:
+def schema_check(client: ReviewPlatformClient) -> tuple[int, dict[str, dict[str, LiveField]]]:
     failures = 0
     schemas: dict[str, dict[str, LiveField]] = {}
     total = 0
@@ -236,14 +237,38 @@ def validate_note(
     return errors, changed
 
 
+def evidence_gate_errors_by_id() -> dict[str, list[str]]:
+    from evidence_workflow import snapshots_for_evidence, validate_evidence_gate
+
+    evidence_ids: list[str] = []
+    for path in iter_notes(VAULT_ROOT / "08_evidence"):
+        fields, _body = read_note(path)
+        if fields.get("type") == "evidence":
+            evidence_ids.append(str(fields.get("evidence_id") or path.stem))
+    if not evidence_ids:
+        return {}
+    snapshot_map = snapshots_for_evidence(evidence_ids)
+    errors = validate_evidence_gate(evidence_ids, snapshot_map)
+    grouped: dict[str, list[str]] = {evidence_id: [] for evidence_id in evidence_ids}
+    for error in errors:
+        evidence_id, separator, detail = error.partition(": ")
+        grouped.setdefault(evidence_id, []).append(detail if separator else error)
+    return grouped
+
+
 def local_check(
-    client: LarkClient | None, schemas: dict[str, dict[str, LiveField]] | None,
+    client: ReviewPlatformClient | None, schemas: dict[str, dict[str, LiveField]] | None,
     directory: str | None, limit: int | None, fix: bool,
 ) -> int:
     schemas = schemas or local_schemas()
     specs = [ALL_TABLES[directory]] if directory else list(ALL_TABLES.values())
     totals: Counter[str] = Counter()
     shown = 0
+    evidence_errors = (
+        evidence_gate_errors_by_id()
+        if any(spec.record_type == "evidence" for spec in specs)
+        else {}
+    )
     all_stems = {
         path.stem
         for spec in ALL_TABLES.values()
@@ -278,16 +303,8 @@ def local_check(
                 if fields.get("text_hash") and fields.get("text_hash") != sha256_text(text):
                     errors.append("text_hash does not match current text")
             if spec.record_type == "evidence":
-                try:
-                    from evidence_workflow import validate_evidence_gate
-
-                    errors.extend(
-                        validate_evidence_gate(
-                            [str(fields.get("evidence_id") or path.stem)]
-                        )
-                    )
-                except FileNotFoundError:
-                    errors.append("Evidence coverage registry is missing")
+                evidence_id = str(fields.get("evidence_id") or path.stem)
+                errors.extend(evidence_errors.get(evidence_id, []))
             if spec.record_type == "confidence_assessment" and "CoverageSnapshot:" not in body:
                 errors.append("assessment is missing CoverageSnapshot")
             local_id = str(fields.get(spec.id_field, "")).strip()
@@ -334,11 +351,11 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "schema":
-            client = LarkClient()
+            client = create_review_client()
             failures, _ = schema_check(client)
             raise SystemExit(1 if failures else 0)
         if args.command == "all":
-            client = LarkClient()
+            client = create_review_client()
             failures, _ = schema_check(client)
         else:
             failures = 0

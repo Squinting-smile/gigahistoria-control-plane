@@ -50,6 +50,14 @@ def test_allowlist_rejects_unknown_operation_and_payload_keys():
         execute_allowlisted("dashboard.snapshot", {"path": "C:/Windows"})
 
 
+def test_allowlist_accepts_relation_generation_without_shell_access():
+    payload = {"kind": "relation", "source": "史记", "chapter": "项羽本纪", "limit": None}
+    with patch.object(remote_agent, "preview_generation", return_value={"object_count": 3}) as preview:
+        result = execute_allowlisted("generation.preview", payload)
+    assert result == {"object_count": 3}
+    preview.assert_called_once_with("relation", "史记", "项羽本纪", None)
+
+
 def test_read_job_executes_without_local_approval():
     jobs = [{
         "job_id": "JOB_READ",

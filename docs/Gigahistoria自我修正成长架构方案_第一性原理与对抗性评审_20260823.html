@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Gigahistoria 自我修正成长架构方案｜第一性原理与对抗性评审</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink:#17211f; --muted:#5d6b67; --paper:#f4f7f5; --card:#fff;
+      --line:#d5dfdb; --deep:#123b34; --accent:#087f6a; --accent2:#d69e2e;
+      --ok:#087f5b; --warn:#9a6700; --danger:#b42318; --blue:#235aa6;
+      --soft:#eaf5f1; --soft-warn:#fff8e7; --soft-danger:#fff1f0; --soft-blue:#edf4ff;
+    }
+    *{box-sizing:border-box} html{scroll-behavior:smooth;scroll-padding-top:56px}
+    body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.72 "Segoe UI","Microsoft YaHei",sans-serif}
+    header{background:linear-gradient(125deg,#103a33,#175649 68%,#24685b);color:#fff;padding:38px 6vw 32px;border-bottom:5px solid var(--accent2)}
+    header .eyebrow{font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#c9e3dc}
+    header h1{font-size:31px;line-height:1.28;margin:8px 0 10px;max-width:1050px}
+    header p{margin:0;max-width:1050px;color:#dceae6;font-size:15px}
+    nav{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.96);border-bottom:1px solid var(--line);padding:8px 4vw;overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:thin;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch;backdrop-filter:blur(10px)}
+    nav a{display:inline-block;margin-right:18px;color:#28544b;text-decoration:none;font-size:13px} nav a:hover{color:var(--accent)} nav a:last-child{margin-right:4vw}
+    main{max-width:1200px;margin:0 auto;padding:26px 4vw 72px}
+    section{scroll-margin-top:56px}section:first-child h2{margin-top:0}
+    h2{font-size:22px;margin:38px 0 14px;border-bottom:2px solid var(--accent);padding-bottom:7px}
+    h3{font-size:17px;margin:24px 0 9px} h4{font-size:14px;margin:17px 0 7px}
+    p{margin:8px 0} ul,ol{margin:8px 0;padding-left:23px} li{margin:3px 0}
+    code{font:12px/1.5 Consolas,"SFMono-Regular",monospace;background:#edf1ef;padding:1px 4px;border-radius:3px;word-break:break-word}
+    pre{margin:10px 0;background:#102d28;color:#e9f4f1;border-radius:8px;padding:15px 17px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 Consolas,monospace}
+    a{color:#086d5c}.small{font-size:12px;color:var(--muted)}
+    .metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:16px 0}
+    .metric{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;min-height:96px}
+    .metric b{display:block;font-size:22px;color:var(--accent);line-height:1.25}.metric span{display:block;color:var(--muted);margin-top:6px}
+    .grid2,.grid3{display:grid;gap:15px}.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid3{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:15px 17px}
+    .card,.metric,.notice,th,td{overflow-wrap:anywhere}
+    .card h3,.card h4{margin-top:0}.card.ok{border-top:4px solid var(--ok)}.card.warn{border-top:4px solid var(--warn)}.card.danger{border-top:4px solid var(--danger)}.card.blue{border-top:4px solid var(--blue)}
+    .notice{border-left:4px solid var(--warn);background:var(--soft-warn);padding:12px 16px;margin:14px 0}
+    .notice.ok{border-left-color:var(--ok);background:var(--soft)}.notice.danger{border-left-color:var(--danger);background:var(--soft-danger)}.notice.blue{border-left-color:var(--blue);background:var(--soft-blue)}
+    .table-wrap{overflow:auto;background:#fff;border:1px solid var(--line);border-radius:7px;margin:11px 0;scrollbar-width:thin;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch}
+    table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:9px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+    th{background:#e8efec;color:#263d38;position:static}tr:last-child td{border-bottom:0}
+    .tag{display:inline-block;border:1px solid #9dbab4;border-radius:4px;padding:1px 7px;background:#eef6f4;font-size:12px;white-space:nowrap}
+    .tag.warn{border-color:#d8bd75;background:#fff8df;color:#725100}.tag.danger{border-color:#dfa6a2;background:#fff0ef;color:#8b1e16}.tag.blue{border-color:#a9c2e8;background:#edf4ff;color:#174b8e}
+    .flow{display:flex;align-items:stretch;gap:8px;overflow:auto;padding:10px 0}.node{min-width:145px;background:#fff;border:1px solid var(--line);border-top:4px solid var(--accent);border-radius:7px;padding:10px}.node b{display:block}.node span{font-size:12px;color:var(--muted)}.arrow{align-self:center;color:var(--accent);font-size:22px}
+    .decision{display:grid;grid-template-columns:150px 1fr;gap:0;border:1px solid var(--line);border-radius:7px;overflow:hidden;margin:10px 0}.decision dt,.decision dd{margin:0;padding:9px 12px;border-bottom:1px solid var(--line)}.decision dt{background:#edf2f0;font-weight:600}.decision dt:last-of-type,.decision dd:last-of-type{border-bottom:0}
+    blockquote{margin:12px 0;padding:11px 16px;border-left:4px solid var(--accent);background:#edf6f3;font-size:16px}
+    .verdict-yes{color:var(--ok);font-weight:700}.verdict-adjust{color:var(--warn);font-weight:700}.verdict-no{color:var(--danger);font-weight:700}
+    footer{border-top:1px solid var(--line);padding-top:16px;margin-top:38px;color:var(--muted)}
+    @media(max-width:950px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.grid2,.grid3{grid-template-columns:1fr}header h1{font-size:25px}.decision{grid-template-columns:1fr}.decision dt{border-bottom:0}}
+    @media(max-width:600px){header{padding:28px 5vw 24px}header h1{font-size:24px}header p{font-size:14px}nav{padding:8px 5vw}main{padding:22px 5vw 56px}h2{font-size:20px;margin-top:32px}.metrics{grid-template-columns:1fr}.metric{min-height:0}.notice,.card{padding:12px 14px}.flow{margin-inline:0}}
+    @media print{nav{display:none}body{background:#fff}header{background:#fff;color:#111;border-bottom:2px solid #111;padding:20px 0}header p,header .eyebrow{color:#444}main{max-width:none;padding:10px}table{min-width:0}.card,.metric,.table-wrap{break-inside:avoid}th{position:static}.flow{overflow:visible}.node{min-width:0;flex:1}}
+  </style>
+</head>
+<body>
+<header>
+  <div class="eyebrow">Architecture Decision Proposal · Review Draft 1.1 · Evidence-Centered Revision</div>
+  <h1>Gigahistoria 自我修正成长架构方案</h1>
+  <p>从第一性原理重构“史料—史实—证据—审定—学习”的关系，并通过对抗性评审检验方案边界。日期：2026-08-23。</p>
+</header>
+<nav>
+  <a href="#summary">结论</a><a href="#baseline">现状</a><a href="#principles">第一性原则</a><a href="#model">目标模型</a><a href="#growth">成长闭环</a><a href="#migration">迁移路线</a><a href="#redteam">对抗性评审</a><a href="#acceptance">验收标准</a><a href="#decisions">评审决议</a>
+</nav>
+<main>
+
+<section id="summary">
+  <h2>0. 执行结论</h2>
+  <blockquote>方案合理，但必须采用“史实—证据中心”的兼容增量方案：保留现有B1—B11、审核门、EvidenceSnapshot、Entity和Relation接口；新增Event、EvidenceLink、对象依赖图和受控学习闭环。Claim不作为首期必需对象，只有出现明确的观点归属、解释竞争或学术争议需求时才单独评审引入。</blockquote>
+  <div class="metrics">
+    <div class="metric"><b>保留 8 项</b><span>现有稳定ID、双模型、阶段门、快照、审核、回滚、Doctor、发布</span></div>
+    <div class="metric"><b>首期 6 类</b><span>Event、EvidenceLink、DerivationEdge、QualityIssue、SkillVersion、EvaluationCase</span></div>
+    <div class="metric"><b>拒绝 4 项</b><span>整体重写、无限自治Agent、强制Claim层、一次性替换Relation</span></div>
+    <div class="metric"><b>1 个试点</b><span>先在《项羽本纪》建立可比较的双轨结果</span></div>
+    <div class="metric"><b>12 周门槛</b><span>达到可评审、可回滚、可量化的最小成长闭环</span></div>
+  </div>
+  <div class="notice danger"><strong>证据边界：</strong>发布包不包含业务语料；当前以 <code>D:\Gigahistoria</code> 为数据库根的Doctor检查到0个业务对象。本方案依据代码、模板、历史试运行报告和流程约束评审架构，不能据此声明史料抽取准确率。</div>
+</section>
+
+<section id="baseline">
+  <h2>1. 现状基线：哪些已经正确，哪些是结构性缺口</h2>
+  <div class="grid2">
+    <div class="card ok">
+      <h3>现有工程能力应作为不变量</h3>
+      <ul>
+        <li>SourceWork／SourceVersion／Asset稳定身份和不可变导入资产。</li>
+        <li>Segment原文哈希、Element精确偏移和逐字回溯。</li>
+        <li>双模型“生成—独立复核—确定性校验”。</li>
+        <li>B1—B11阶段门、快照哈希、下游失效和回滚。</li>
+        <li>人工字段边界，审定对象禁止自动静默覆盖。</li>
+        <li>本地Markdown业务权威、SQLite控制面、飞书短期审核。</li>
+        <li>Doctor、Schema迁移、备份、诊断包和便携发布验证。</li>
+      </ul>
+    </div>
+    <div class="card danger">
+      <h3>阻止系统成长的结构性缺口</h3>
+      <ul>
+        <li>Evidence主要绑定CorpusSegment，缺少“证据具体支持哪个Event、Relation或Entity字段”的显式连接。</li>
+        <li>缺少独立Event对象，发生性史实容易被压扁为Entity或二元Relation。</li>
+        <li>Relation混合历史、文献、物质和系统关系，语义边界不清。</li>
+        <li>B1—B11是安全的线性链，但无法精确表达对象级依赖。</li>
+        <li>人工修订能回写，却不能自动转化为错误模式、回归样本和Skill改进。</li>
+        <li>跨章节实体合并处于末端阶段，而实体解析本质上是持续过程。</li>
+        <li>目前主要衡量“对象是否完成”，缺少准确性、覆盖率、校准度和回归指标。</li>
+      </ul>
+    </div>
+  </div>
+  <h3>现有线性链与建议增加的认知层</h3>
+  <div class="flow" aria-label="现有流程到新增认知层">
+    <div class="node"><b>文本</b><span>Source → Segment</span></div><div class="arrow">→</div>
+    <div class="node"><b>证据／提及</b><span>Evidence + Element</span></div><div class="arrow">→</div>
+    <div class="node"><b>证据连接</b><span>EvidenceLink</span></div><div class="arrow">→</div>
+    <div class="node"><b>史实</b><span>Entity.field / Event / Relation</span></div><div class="arrow">→</div>
+    <div class="node"><b>评估</b><span>针对具体史实或字段</span></div><div class="arrow">→</div>
+    <div class="node"><b>交付</b><span>Evidence-backed Package</span></div>
+  </div>
+</section>
+
+<section id="principles">
+  <h2>2. 第一性原则与系统不变量</h2>
+  <p>第一性原则必须能导出数据模型、流程和验收条件，而不是停留在口号。以下八条是本方案的推导起点。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>#</th><th>第一性原则</th><th>推导出的设计</th><th>可证伪条件</th></tr></thead>
+    <tbody>
+      <tr><td>P1</td><td>系统只发布有证据基础的历史内容，不把模型常识当作史料。</td><td>所有被当作史实展示的Entity字段、Event和Relation必须至少连接一条已审Evidence；内部ID、审计字段等系统元数据除外。</td><td>若任一发布史实不能指出Evidence、Source和原文跨度，则失败。</td></tr>
+      <tr><td>P2</td><td>任何派生史实都必须回到不可变文本坐标。</td><td>EvidenceLink连接Evidence与具体Event、Relation或Entity.field，并保留TextSpan/Element来源和哈希。</td><td>去掉展示层后无法恢复原文证据，或证据哈希失配，则失败。</td></tr>
+      <tr><td>P3</td><td>“文本提及”不等于“现实实体”。</td><td>ElementOccurrence与Entity继续分离；合并使用redirect/supersedes。</td><td>同名自动合并且无法撤回，或别名直接成为新实体，则失败。</td></tr>
+      <tr><td>P4</td><td>可信度属于具体史实及其证据组合，不属于整段文字。</td><td>Assessment目标改为Event、Relation或Entity字段；保留CorpusSegment旧字段作兼容。</td><td>同段中互相独立的史实只能共享一个等级，则评估粒度仍不合格。</td></tr>
+      <tr><td>P5</td><td>修正必须沿真实依赖传播，不能凭阶段序号粗暴重跑。</td><td>新增DerivationEdge和对象级stale状态；阶段门仍作宏观门禁。</td><td>修改一个实体导致全书重跑，或遗漏直接依赖对象，则失败。</td></tr>
+      <tr><td>P6</td><td>成长意味着误差下降和覆盖扩大，不是对象数量增加。</td><td>建立金标准、覆盖率、接受率、校准误差和回归指标。</td><td>新版本对象更多但基准准确率下降仍被判为改进，则失败。</td></tr>
+      <tr><td>P7</td><td>机器可以提出改进，但不能自行定义正确性。</td><td>Skill修改必须经过EvaluationCase回测和人类批准。</td><td>Agent能同时修改规则、评测集并批准自身版本，则失败。</td></tr>
+      <tr><td>P8</td><td>每个变更必须可解释、可定位、可回滚。</td><td>一个原子操作对应一个事件、输入哈希、Skill版本和事务快照。</td><td>无法回答“谁在何时为何改变了什么”，则失败。</td></tr>
+    </tbody>
+  </table></div>
+  <div class="notice ok"><strong>核心不变量：</strong>原始资产不可变；人工审定内容不可被生成器覆盖；生产写入先预演；Skill不能同时修改自己的验收标准；没有证据时允许为空，不允许用模型常识补齐。</div>
+</section>
+
+<section id="model">
+  <h2>3. 目标数据模型：让证据直接落到具体史实</h2>
+  <h3>3.0 为什么Evidence本身还不够</h3>
+  <div class="grid2">
+    <div class="card ok"><h3>只有Evidence已经足够的场景</h3><p>目标只是原文阅读、出处检索、注疏对照、全文搜索或RAG返回原文时，Evidence可以作为终点，不必新增Event或EvidenceLink。</p></div>
+    <div class="card warn"><h3>需要EvidenceLink的场景</h3><p>一旦系统要展示“这个人物属性、事件或关系依据哪些材料”，Evidence与史实对象之间就必须有可审核的连接；否则两套数据只是并列存在。</p></div>
+  </div>
+  <p>因此本方案没有在Evidence上方增加抽象主张层，只增加一张很薄的“证据落点表”。Evidence仍保存原文和来源；Event、Relation、Entity字段保存结构化史实；EvidenceLink只回答二者为什么相关。</p>
+  <h3>3.1 首期新增的四个核心对象</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>对象</th><th>最小职责</th><th>关键字段</th><th>不负责什么</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Event</strong></td><td>表达发生过的历史过程，承载参与者、时间、地点和结果。</td><td>event_type、participants、time_interval、places、results、evidence_link_ids</td><td>不把持续身份、亲属关系等静态结构强行事件化。</td></tr>
+      <tr><td><strong>EvidenceLink</strong></td><td>说明哪条Evidence以何种角色对应哪个具体史实或字段。</td><td>evidence_id、target_type、target_id、target_field、evidence_role、directness、reason</td><td>不复制Evidence正文，不创造另一套“史实对象”。</td></tr>
+      <tr><td><strong>DerivationEdge</strong></td><td>记录对象间的生成和依赖关系。</td><td>from_id、to_id、dependency_type、input_hash、skill_version、model_run_id</td><td>不替代历史世界中的Relation。</td></tr>
+      <tr><td><strong>ObjectRevision</strong></td><td>保存对象内容变化及其责任链。</td><td>object_id、before/after_hash、reason、actor、supersedes、snapshot</td><td>不复制整套业务对象作为第二权威源。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>3.2 三类史实对象及边界</h3>
+  <div class="grid3">
+    <div class="card blue"><h3>Entity / Entity.field</h3><p>人物、地点、政权、官职、器物等对象及其名称、时代、别名等属性。证据可精确支持某个字段，而不是笼统支持整个实体。</p></div>
+    <div class="card warn"><h3>Event</h3><p>有发生、参与者、时间、地点或结果的过程，如“项羽斩宋义”“鸿门宴”。复杂事件允许包含子事件，但首期不强制层级化。</p></div>
+    <div class="card ok"><h3>Relation</h3><p>对象间相对稳定或结构性的连接，如亲属、任职、隶属、占有。具有有效时间时保留 <code>valid_from/to</code>。</p></div>
+  </div>
+  <p>Evidence不再只表示“这一段与目标语料有关”，而要通过EvidenceLink明确表达 <code>primary</code>、<code>supporting</code>、<code>conflicting</code> 或 <code>contextual</code>。一个史实可连接多条证据；一条证据也可连接多个史实，但每条连接必须独立说明理由。</p>
+
+  <h3>3.3 Event最小Schema建议</h3>
+  <pre>type: event
+event_id: EVT_...
+event_type: execution
+title: 项羽斩宋义
+participant_ids: ["[[ENT_XIANGYU]]", "[[ENT_SONGYI]]"]
+time_expression:
+place_entity_ids: []
+result_summary: 宋义死亡，项羽取得军权
+evidence_link_ids: ["[[EVL_...]]"]
+fact_status: attested       # attested/corroborated/disputed/inferred
+review_status: draft_ai
+schema_version: 3.1.0
+content_version: 1</pre>
+
+  <h3>3.4 EvidenceLink最小Schema建议</h3>
+  <pre>type: evidence_link
+evidence_link_id: EVL_...
+evidence_id: "[[EVD_...]]"
+target_type: event          # event/relation/entity
+target_id: "[[EVT_...]]"
+target_field:               # Entity字段证据时填写，如 courtesy_name
+evidence_role: primary      # primary/supporting/conflicting/contextual
+directness: direct          # direct/indirect/inferred
+reason: 原文直接记载项羽斩宋义
+review_status: draft_ai
+schema_version: 3.1.0
+content_version: 1</pre>
+  <div class="notice"><strong>约束：</strong>EvidenceLink的目标必须存在；Evidence必须来自冻结快照；<code>primary/supporting</code>不能由简单共现生成；<code>inferred</code>必须给出推理依据。没有可靠证据时史实保留为空、草案或争议状态。</div>
+
+  <h3>3.5 Claim的明确启用条件</h3>
+  <p>Claim降级为未来可选对象。只有当系统需要区分“《史记》如何陈述”“注家如何解释”“研究者提出何种假说”，或必须并存多个互斥解释时，才提交独立ADR评审。普通人物、事件、关系和属性不得为了本体完整性而套一层Claim。</p>
+</section>
+
+<section id="growth">
+  <h2>4. 成长机制：受控馆员循环</h2>
+  <p>系统成长不能等同于“模型持续运行”。它必须是一个有外部验收标准的控制循环。</p>
+  <div class="flow" aria-label="成长闭环">
+    <div class="node"><b>Observe</b><span>质检、人工修订、覆盖缺口</span></div><div class="arrow">→</div>
+    <div class="node"><b>Diagnose</b><span>错误分类与模式聚类</span></div><div class="arrow">→</div>
+    <div class="node"><b>Propose</b><span>规则/Prompt/词表提案</span></div><div class="arrow">→</div>
+    <div class="node"><b>Evaluate</b><span>固定金标准回测</span></div><div class="arrow">→</div>
+    <div class="node"><b>Approve</b><span>人工发布Skill版本</span></div><div class="arrow">→</div>
+    <div class="node"><b>Reprocess</b><span>仅处理受影响对象</span></div><div class="arrow">↺</div>
+  </div>
+
+  <h3>4.1 六类成长控制对象</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>控制对象</th><th>来源</th><th>生命周期</th><th>发布门槛</th></tr></thead>
+    <tbody>
+      <tr><td>QualityIssue</td><td>lint失败、审核修订、冲突、抽样错误</td><td>open → triaged → fixed → verified</td><td>必须定位对象、规则和证据。</td></tr>
+      <tr><td>ErrorPattern</td><td>两个以上同类Issue或高风险单例</td><td>candidate → confirmed → mitigated</td><td>必须有正例、反例和适用边界。</td></tr>
+      <tr><td>SkillVersion</td><td>规则、Prompt、词表或流程变更</td><td>draft → evaluated → approved → retired</td><td>不能自行修改关联金标准。</td></tr>
+      <tr><td>EvaluationCase</td><td>专家确认样本和历史真实错误</td><td>candidate → adjudicated → locked</td><td>进入测试集后只追加版本，不静默改答案。</td></tr>
+      <tr><td>DerivationEdge</td><td>每次生成、绑定、聚合和派生</td><td>active → stale → superseded</td><td>输出必须绑定输入哈希和Skill版本。</td></tr>
+      <tr><td>ReprocessPlan</td><td>新Skill发布或上游对象修订</td><td>previewed → approved → running → verified</td><td>预演列出影响对象、成本和回滚点。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>4.2 Skill合同</h3>
+  <p>借鉴 <code>shiji-kb</code> 的方法，但将Skill从说明文档升级为可评测合同：</p>
+  <pre>skill_id: entity.person.disambiguation
+version: 1.3.0
+target_object: element_binding
+input_contract: approved Element + local context + candidate Entity
+output_contract: resolved / abstain / new_entity_candidate
+preconditions: B3 approved; text hash valid
+deterministic_validators: endpoint_exists, temporal_compatibility
+model_roles: proposer, verifier
+risk_level: R2
+error_taxonomy: [same_name, alias_collision, temporal_conflict]
+evaluation_suite: EVAL_PERSON_LINK_V2
+downstream_dependencies: [Event, Relation, EvidenceLink, Package]</pre>
+
+  <h3>4.3 自动化风险边界</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>等级</th><th>典型操作</th><th>执行策略</th><th>示例</th></tr></thead>
+    <tbody>
+      <tr><td>R0</td><td>完全确定性、无语义争议</td><td>自动执行，记录日志</td><td>哈希、索引、格式修复、派生统计</td></tr>
+      <tr><td>R1</td><td>强规则且可快速撤销</td><td>自动执行＋抽样复核</td><td>唯一别名绑定、对称关系规范化</td></tr>
+      <tr><td>R2</td><td>需要语义判断</td><td>模型提案＋人工审核</td><td>Event、EvidenceLink、普通实体链接</td></tr>
+      <tr><td>R3</td><td>高影响学术判断</td><td>专家批准</td><td>跨书实体合并、年代冲突、来源独立性</td></tr>
+      <tr><td>R4</td><td>改变系统正确性定义</td><td>架构提案＋回归＋管理员批准</td><td>Schema、本体、Skill和评测政策</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="migration">
+  <h2>5. 可行迁移方案：双轨、兼容、可停止</h2>
+  <div class="notice blue"><strong>迁移原则：</strong>任何阶段都能停止并继续使用现有3.0流程；新对象默认不阻断旧B1—P1发布，直到试点指标达到晋级条件。</div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>阶段</th><th>周期</th><th>交付物</th><th>不做什么</th><th>退出标准</th></tr></thead>
+    <tbody>
+      <tr><td>M0 基线冻结</td><td>第1周</td><td>固定《项羽本纪》测试范围、现有Relation结果、人工样本和成本基线。</td><td>不改Schema，不重跑正式数据。</td><td>基线可重复；所有指标有计算定义。</td></tr>
+      <tr><td>M1 证据落点</td><td>第2—4周</td><td>Event/EvidenceLink模板、校验器、候选生成和独立审核计划。</td><td>不删除Relation；不改变Package合同；不引入Claim。</td><td>每个批准Event及试点Relation均能回溯到具体Evidence与原文。</td></tr>
+      <tr><td>M2 史实对照</td><td>第5—6周</td><td>新旧Relation证据覆盖差异、Event结果和实体字段证据报告。</td><td>不自动覆盖已审Relation，不用共现冒充支持证据。</td><td>新方案提高史实证据覆盖或纠错能力，且差异可解释。</td></tr>
+      <tr><td>M3 成长闭环</td><td>第7—9周</td><td>QualityIssue、ErrorPattern、SkillVersion、EvaluationCase和受控提案流程。</td><td>不允许Agent自行批准Skill。</td><td>至少一个真实错误完成“发现—修正规则—回测—定向重处理”。</td></tr>
+      <tr><td>M4 对象依赖图</td><td>第10—11周</td><td>DerivationEdge、stale计算、ReprocessPlan预演。</td><td>不立即移除线性StageGate。</td><td>典型实体修订只失效真正依赖对象；无漏失效。</td></tr>
+      <tr><td>M5 试点决策</td><td>第12周</td><td>对比报告、迁移ADR、上线/延期/放弃决议。</td><td>不因已投入成本强行上线。</td><td>满足第7节全部硬门槛。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>5.1 最小代码和目录变化</h3>
+  <ul>
+    <li>新增业务目录建议：<code>16_event</code>、<code>17_evidence_link</code>；具体编号在Schema评审后冻结。</li>
+    <li>新增控制库表：<code>quality_issue</code>、<code>error_pattern</code>、<code>skill_version</code>、<code>evaluation_case</code>、<code>derivation_edge</code>、<code>reprocess_plan</code>。</li>
+    <li>Relation只增加 <code>evidence_link_ids</code>、有效时间等可选兼容字段，不修改现有必填字段和ID。</li>
+    <li>现有StageGate继续是发布门；对象依赖图先只用于预演和诊断，验证后再参与自动失效。</li>
+    <li>Markdown继续作为业务权威视图；控制库只保存流程、索引、依赖和审计，不复制正文权威。</li>
+  </ul>
+</section>
+
+<section id="redteam">
+  <h2>6. 对抗性评审：主动攻击本方案</h2>
+  <p>以下不是替方案辩护，而是假设评审者有权否决方案。每个异议都给出判断：保留、修订或否决。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>攻击视角</th><th>最强反对意见</th><th>判断</th><th>方案修订</th></tr></thead>
+    <tbody>
+      <tr><td>极简架构师</td><td>如果产品只需要读原文和返回引文，Evidence已经足够，Event和EvidenceLink都是额外维护成本。</td><td><span class="verdict-yes">在该边界内完全成立</span></td><td>将“结构化史实可解释查询”设为启用条件；纯阅读/RAG模式继续只用Evidence。试点无法证明额外价值时立即停止。</td></tr>
+      <tr><td>史学专家</td><td>“史实”也不是天然存在的原子对象；把叙事切成Event可能损失语境、修辞和转述层级。</td><td><span class="verdict-adjust">反驳成立一半</span></td><td>Event不得替代原文和CorpusSegment；EvidenceLink必须保留原文跨度；允许“不宜事件化”，并区分attested、disputed和inferred。</td></tr>
+      <tr><td>知识图谱专家</td><td>Event与Relation会重叠，例如“任上将军”既可看作任命事件，也可看作任职关系。</td><td><span class="verdict-adjust">成立</span></td><td>Event表达发生和变化，Relation表达持续状态；允许二者通过 <code>derived_from_event</code> 连接，但首期不要求每个Relation都有Event。</td></tr>
+      <tr><td>工程负责人</td><td>在成熟B1—B11中插入新阶段会引发大规模迁移、测试和审核成本。</td><td><span class="verdict-yes">完全成立</span></td><td>改为旁路C1试点，不重编号B阶段；Relation和Package接口保持兼容。</td></tr>
+      <tr><td>数据工程师</td><td>对象级DerivationEdge数量可能爆炸，查询和维护成本高于重跑。</td><td><span class="verdict-adjust">部分成立</span></td><td>只记录跨对象或高成本派生；同批简单一对一依赖允许用批次边压缩；先预演，不立刻接管失效。</td></tr>
+      <tr><td>机器学习负责人</td><td>双模型不等于独立验证；两个模型可能共享训练偏差，错误会一致。</td><td><span class="verdict-yes">完全成立</span></td><td>双模型仅提高审查多样性，不作为准确率证明；正确性必须来自固定金标准和专家抽检。</td></tr>
+      <tr><td>质量负责人</td><td>从人工修订自动学习会把审核员的偶然偏好固化为规则。</td><td><span class="verdict-yes">完全成立</span></td><td>单个修订只生成QualityIssue；两个以上同类或高风险专家确认后才形成ErrorPattern；Skill必须回测。</td></tr>
+      <tr><td>安全负责人</td><td>自改Skill等同于让模型改变系统安全边界。</td><td><span class="verdict-yes">完全成立</span></td><td>模型只能提交diff提案；R4变更需管理员批准；Skill无权修改自己的评测集和风险等级。</td></tr>
+      <tr><td>运维负责人</td><td>本地Markdown、SQLite、飞书、模型API和新控制对象让故障面继续扩大。</td><td><span class="verdict-adjust">成立</span></td><td>不新增外部数据库或消息队列；继续本地优先；新控制对象进入现有control.db；失败可退回现有3.0链路。</td></tr>
+      <tr><td>产品负责人</td><td>EvidenceLink可能只是增加维护对象，用户查看原文链接已经够用。</td><td><span class="verdict-adjust">成立</span></td><td>试点必须证明至少一项价值：能解释某个史实依据、发现无证据史实、表达冲突证据或提高证据问答准确率；否则不扩展。</td></tr>
+      <tr><td>成本审查</td><td>句级双模型＋人工审核无法扩展到大规模史籍。</td><td><span class="verdict-yes">完全成立</span></td><td>采用风险分流：R0/R1自动化，R2抽样与主动学习，R3专家；低置信允许弃权，不追求100%全自动覆盖。</td></tr>
+      <tr><td>兼容性审查</td><td>Schema 3.1对象可能使3.0便携包无法打开数据库。</td><td><span class="verdict-yes">完全成立</span></td><td>试点使用独立feature flag和旁路目录；3.0程序遇到新Schema只读拒写；迁移前自动完整备份。</td></tr>
+      <tr><td>认识论审查</td><td>A/B/C/D/S等级可能制造虚假精确，并混合来源等级与史实可信度。</td><td><span class="verdict-yes">完全成立</span></td><td>保留旧等级兼容展示；新Assessment分解为来源直接性、独立性、一致性、文本明确度和审核状态，不直接计算伪精确总分。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>6.1 对抗后被删除或降级的设计</h3>
+  <div class="grid3">
+    <div class="card danger"><h3>否决</h3><ul><li>立即重构B1—B11。</li><li>让Agent无限循环并自行改Skill。</li><li>强制所有史实增加Claim层。</li><li>把双模型一致当作正确性。</li></ul></div>
+    <div class="card warn"><h3>降级为后续可选</h3><ul><li>Claim及观点归属模型。</li><li>复杂Event层级和CanonicalFact。</li><li>对象依赖图自动接管失效。</li><li>全量句级人工审核。</li></ul></div>
+    <div class="card ok"><h3>保留为首期核心</h3><ul><li>Event/EvidenceLink旁路试点。</li><li>固定金标准与回归。</li><li>QualityIssue→Skill提案闭环。</li><li>现有Relation兼容和证据覆盖报告。</li></ul></div>
+  </div>
+</section>
+
+<section id="acceptance">
+  <h2>7. 验收指标与停止条件</h2>
+  <p>成长架构必须接受被数据否决。以下指标分为硬门槛和观察指标。</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>维度</th><th>指标</th><th>试点硬门槛</th><th>失败处置</th></tr></thead>
+    <tbody>
+      <tr><td>文本保真</td><td>Evidence及其原文跨度可逐字回溯率</td><td>100%</td><td>阻断发布。</td></tr>
+      <tr><td>可追溯</td><td>批准Event、试点Relation及Entity字段具备EvidenceLink、Source和Span的比例</td><td>100%</td><td>阻断试点发布。</td></tr>
+      <tr><td>准确性</td><td>Event和EvidenceLink在锁定金标准上的precision/recall/F1</td><td>关键类型precision优先；不得因追求覆盖制造虚假支持</td><td>保持旁路，不进入正式链。</td></tr>
+      <tr><td>证据价值</td><td>无证据史实发现率、错误EvidenceLink率、冲突证据识别率</td><td>至少证明一项产品价值，错误支持链接为0个严重案例</td><td>停止EvidenceLink扩展。</td></tr>
+      <tr><td>回归</td><td>既有锁定EvaluationCase失败数</td><td>0个严重回归</td><td>SkillVersion不得发布。</td></tr>
+      <tr><td>修正闭环</td><td>真实Issue完成发现—规则—回测—重处理</td><td>至少1个端到端案例</td><td>不得宣称系统会成长。</td></tr>
+      <tr><td>失效正确性</td><td>依赖图漏失效率</td><td>0；过度失效率需有基线下降</td><td>依赖图只作观察，不接管StageGate。</td></tr>
+      <tr><td>成本</td><td>每千字模型成本＋人工分钟</td><td>不超过旧流程2倍，或价值评审明确接受</td><td>降级模型调用或缩小范围。</td></tr>
+      <tr><td>可恢复</td><td>失败后恢复到试点前状态</td><td>演练成功，哈希一致</td><td>禁止生产试点。</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>明确停止条件</h3>
+  <ul>
+    <li>Event/EvidenceLink未改善史实可解释性、无证据史实发现或冲突表达中的任何一项。</li>
+    <li>人工审核成本超过旧流程两倍且无法通过风险分流下降。</li>
+    <li>三次Skill迭代仍出现同一严重系统性错误。</li>
+    <li>依赖图不能保证零漏失效。</li>
+    <li>新Schema使现有备份、Doctor、发布或回滚能力退化。</li>
+  </ul>
+</section>
+
+<section id="decisions">
+  <h2>8. 待评审决议清单</h2>
+  <dl class="decision">
+    <dt>ADR-01</dt><dd><strong>批准：</strong>新增Event和EvidenceLink旁路试点，不替换现有Relation。</dd>
+    <dt>ADR-02</dt><dd><strong>批准：</strong>成长循环采用“机器提案—固定评测—人工批准”，禁止无限自治自改。</dd>
+    <dt>ADR-03</dt><dd><strong>批准：</strong>现有StageGate继续作为生产发布门；DerivationEdge首期只用于影响分析和预演。</dd>
+    <dt>ADR-04</dt><dd><strong>条件批准：</strong>新Assessment以Event、Relation或Entity字段为目标，但保留CorpusSegment旧字段和A/B/C/D/S兼容展示。</dd>
+    <dt>ADR-05</dt><dd><strong>延期：</strong>Claim、观点归属、复杂Event层级和CanonicalFact必须由真实争议研究需求触发。</dd>
+    <dt>ADR-06</dt><dd><strong>拒绝：</strong>当前阶段不引入Neo4j、向量数据库、消息队列或新的云端权威源。</dd>
+    <dt>ADR-07</dt><dd><strong>批准：</strong>《项羽本纪》作为唯一首轮试点，建立新旧双轨差异报告。</dd>
+  </dl>
+
+  <h3>评审者需要回答的七个问题</h3>
+  <ol>
+    <li>是否接受“所有正式史实必须有可回溯证据”作为最高语义原则？</li>
+    <li>Event/EvidenceLink试点是否解决真实产品需求，还是只增加对象数量？</li>
+    <li>哪些Event类型必须首期支持，哪些内容应继续只保留为CorpusSegment？</li>
+    <li>谁有权裁定EvaluationCase，发生专家分歧时怎样记录？</li>
+    <li>Skill发布需要一人批准还是双人复核？</li>
+    <li>可接受的人工审核成本和模型成本上限是多少？</li>
+    <li>试点成功后，是将EvidenceLink纳入B8，还是长期保持独立旁路？</li>
+  </ol>
+</section>
+
+<section>
+  <h2>9. 与现有实现的对应关系</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>现有能力</th><th>代码/文档位置</th><th>本方案如何复用</th></tr></thead>
+    <tbody>
+      <tr><td>阶段和依赖</td><td><a href="../91_scripts/settings.py">91_scripts/settings.py</a></td><td>保留B1—B11，新增旁路试点，不重编号。</td></tr>
+      <tr><td>双模型Element</td><td><a href="../91_scripts/element_ai_workflow.py">element_ai_workflow.py</a></td><td>复用生成、独立复核、精确引文和缓存模式。</td></tr>
+      <tr><td>Relation硬校验</td><td><a href="../91_scripts/relation_ai_workflow.py">relation_ai_workflow.py</a></td><td>继续校验端点、谓词和否定模式；EvidenceLink为其增加多证据和冲突证据落点。</td></tr>
+      <tr><td>EvidenceSnapshot</td><td><a href="../91_scripts/evidence_workflow.py">evidence_workflow.py</a></td><td>继续冻结证据范围；EvidenceLink只能引用快照内已审对象。</td></tr>
+      <tr><td>阶段失效</td><td><a href="../91_scripts/review_workflow.py">review_workflow.py</a></td><td>保留宏观门禁，逐步加入对象级影响预演。</td></tr>
+      <tr><td>防覆盖与内容哈希</td><td><a href="../91_scripts/vault_io.py">vault_io.py</a></td><td>所有新对象使用相同保护和事务模式。</td></tr>
+      <tr><td>现有模板</td><td><a href="../90_templates/">90_templates</a></td><td>新增模板遵循Frontmatter、schema_version和content_version约定。</td></tr>
+      <tr><td>历史试运行</td><td><a href="项羽本纪全链试运行检查报告_20260729.html">项羽本纪全链试运行检查报告</a></td><td>用作对象规模、流程成本和旧Relation结果的比较基线。</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<footer>
+  <p><strong>文件性质：</strong>架构评审草案，不是实施授权。任何Schema变更、数据迁移或生产重处理仍需单独实施计划、备份和审批。</p>
+  <p>假设声明：本方案假设Gigahistoria继续坚持本地权威、人工审定和可回滚原则；未假设必须使用RAG、图数据库或特定大模型。方案采用最小兼容改动，未修改现有业务代码。</p>
+</footer>
+</main>
+</body>
+</html>

@@ -201,14 +201,17 @@
         <tr><td>B11</td><td>跨篇章 Entity 归并</td><td>B10 completed；显式候选、人工批准、事务快照</td></tr>
       </tbody>
     </table>
-    <h3>3.2 ReviewPlan 到回写</h3>
+    <h3>3.2 操作台如何确定下一步</h3>
+    <p>日常操作不再要求人工从表格推断下一阶段。后端统一读取本地对象、StageGate、ReviewPlan、需修订队列、EvidenceScope 和后台作业，生成一个权威“当前指引”；前端只负责导航和预选，不自行维护第二套状态机。</p>
+    <p>基础层完成后先进入 B1 Chapter，再进入 B2 Segment，之后才允许双模型生成 B3 Element。审核计划内部按 <code>planned → dispatched/reviewing → review_completed → applied → archived</code> 逐步推进；其中 <code>review_completed</code> 仅表示飞书决定已拉取，必须执行 apply 后才能归档。作业运行、作业失败和 needs_revision 会优先于后续阶段显示。</p>
+    <h3>3.3 ReviewPlan 到回写</h3>
     <div class="flow">
       <div><strong>1. plan</strong>本地选择对象，按章节和 500 条拆批，不连接飞书。</div>
       <div><strong>2. dispatch</strong>机器预检通过后，将选定批次写入审核工作台。</div>
       <div><strong>3. refresh</strong>拉取人工决定和意见，更新批次统计。</div>
       <div><strong>4. apply</strong>哈希复核、事务快照、本地回写、保存历史。</div>
     </div>
-    <h3>3.3 完整状态机</h3>
+    <h3>3.4 完整状态机</h3>
     <pre><code>draft_ai
   → machine_checking
   → pending_review
@@ -221,7 +224,7 @@
 异常分支：machine_checking → machine_failed → 修复后重新预检</code></pre>
     <p>对象初始为 <code>draft_ai</code>。dispatch 内部完成机器检查，只有通过者才进入
       <code>pending_review</code>；未通过者可保留 <code>machine_failed</code> 队列记录供诊断，但不能进入人工决定环节。人工决定由 <code>human_decision</code> 派生，不能手工同时维护两套状态。B5 的状态保存在独立阶段状态中，因此不会把 Element 在 B3 的 <code>approved</code> 降回待审。</p>
-    <h3>3.4 ReviewQueue 核心字段与回写关系</h3>
+    <h3>3.5 ReviewQueue 核心字段与回写关系</h3>
     <table>
       <thead><tr><th>字段组</th><th>关键字段</th><th>作用</th></tr></thead>
       <tbody>
@@ -235,7 +238,7 @@
         <tr><td>本地回写审计</td><td><code>local_apply_status/applied_at</code></td><td>区分已拉取决定、已应用、冲突和失败，并记录写入本地权威数据的时间</td></tr>
       </tbody>
     </table>
-    <h3>3.5 四个人工字段怎样闭环</h3>
+    <h3>3.6 四个人工字段怎样闭环</h3>
     <table>
       <thead><tr><th>人工字段</th><th>输入位置</th><th>apply 行为</th></tr></thead>
       <tbody>
@@ -245,7 +248,7 @@
         <tr><td><code>PackageManifest.client_delivery_status</code></td><td>交付审核意见，以 <code>pending:</code> / <code>in_progress:</code> / <code>completed:</code> 开头</td><td>解析状态；completed 且批准后 Package 状态为 delivered</td></tr>
       </tbody>
     </table>
-    <h3>3.6 500 条与 200 条</h3>
+    <h3>3.7 500 条与 200 条</h3>
     <p><strong>ReviewBatch 的 500 条是审核管理单位；飞书 API 的 200 条是技术传输单位。</strong>
       500 条批次实际按 <code>200 + 200 + 100</code> 写入，但仍只有一个 batch_id、一个负责人和一组依赖。若最后 100 条失败，重试时已成功的 400 条通过本地 queue_id 和远端记录复用，仅重传失败部分。每次尝试和每个分片的结果保存在 <code>.gigahistoria/transfer_logs</code>。</p>
     <p>ReviewBatch 通过 <code>review_plan_id</code> 回指本地 ReviewPlan；B8、B9 和 P1 还通过
@@ -277,8 +280,11 @@
       <thead><tr><th>模块</th><th>职责</th><th>公开入口</th></tr></thead>
       <tbody>
         <tr><td><code>gigahistoria.py</code></td><td>唯一公开 CLI、参数解析、全局写锁</td><td>直接运行</td></tr>
-        <tr><td><code>generate_traceability.py</code></td><td>SourceFile、Chapter、Segment、CorpusSegment</td><td><code>generate traceability</code></td></tr>
-        <tr><td><code>generate_semantic_assets.py</code></td><td>Element、Entity、Relation、Term、ExternalCharacter</td><td><code>generate semantic</code></td></tr>
+        <tr><td><code>generate_traceability.py</code></td><td>SourceFile、Chapter、Segment；不提前生成 CorpusSegment</td><td><code>generate traceability</code></td></tr>
+        <tr><td><code>corpus_ai_workflow.py</code></td><td>B3 审定后由模型1按句意切分、模型2独立复核；脚本硬校验全文逐字覆盖、无重叠遗漏和 Element 完整包含</td><td><code>generate corpus-split</code></td></tr>
+        <tr><td><code>generate_semantic_assets.py</code></td><td>B4 后重新绑定 Element，并生成 Entity、Term、ExternalCharacter 候选；B3/B5 不再生成或清理 Relation</td><td><code>generate element-bind</code></td></tr>
+        <tr><td><code>element_ai_workflow.py</code></td><td>模型1理解 Segment 并抽取，模型2独立验证、修订和补漏；脚本以原文精确匹配计算偏移并记录本地运行审计</td><td>操作台 <code>Element</code>；<code>generate element</code></td></tr>
+        <tr><td><code>relation_ai_workflow.py</code></td><td>后端强制 B6 completed 门禁；模型1提出命题、模型2独立复核；脚本校验同篇章已审实体端点、实体类型、B5 来源 Element、原文断言谓词、分字段时间锚点、重复和自关系。复杂方向留给 B7 人工审核；输入/输出哈希、失败回滚和未审草案安全重置均已闭环</td><td>操作台 <code>Relation</code>；<code>generate relation</code>；<code>relation reset</code></td></tr>
         <tr><td><code>evidence_workflow.py</code></td><td>Scope、覆盖快照、Evidence 候选和 B8 门禁</td><td><code>evidence …</code></td></tr>
         <tr><td><code>assessment_workflow.py</code></td><td>同一快照 approved Evidence → B9 Assessment</td><td><code>assessment generate</code></td></tr>
         <tr><td><code>package_workflow.py</code></td><td>从已批准对象和快照生成交付清单</td><td><code>package generate</code></td></tr>
@@ -294,7 +300,10 @@ py -3 gigahistoria.py layout init
 py -3 gigahistoria.py validate local
 
 py -3 gigahistoria.py generate traceability --source 史记 --chapter 项羽本纪 --dry-run
-py -3 gigahistoria.py generate semantic --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py generate element --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py generate corpus-split --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py generate element-bind --source 史记 --chapter 项羽本纪 --dry-run
+py -3 gigahistoria.py generate relation --source 史记 --chapter 项羽本纪 --dry-run
 
 py -3 gigahistoria.py evidence scope-create --file .\evidence_scope.json
 py -3 gigahistoria.py evidence index --scope ES_xxx
@@ -308,7 +317,7 @@ py -3 gigahistoria.py review refresh --plan RP_xxx --reviewer-id ou_xxx
 py -3 gigahistoria.py review apply --plan RP_xxx --reviewer-id ou_xxx
 py -3 gigahistoria.py review finalize --plan RP_xxx --reviewer-id ou_xxx
 
-py -3 gigahistoria.py review revise --queue RQ_xxx --note "修订说明"
+py -3 gigahistoria.py review revise --queue RQ_xxx --note "修订说明" --fields-json '{"normalized_text":"修订后的文本"}'
 py -3 gigahistoria.py review resubmit --queue RQ_xxx
 py -3 gigahistoria.py review cancel --plan RP_xxx --dry-run
 py -3 gigahistoria.py review cancel --plan RP_xxx --confirm
@@ -323,7 +332,8 @@ py -3 gigahistoria.py review publish --source 史记 --chapter 项羽本纪 --co
     <h3>6.1 写入保护</h3>
     <ul>
       <li>所有变更命令使用全局锁；陈旧锁超过 6 小时才可自动回收。</li>
-      <li>Markdown 和 JSON 均原子写入，避免中途终止留下半文件。</li>
+      <li>Markdown 和 JSON 均原子写入；可视化后台任务另有任务级文件事务，失败时恢复旧文件并删除本次新建文件。</li>
+      <li>任务获得全局锁后再次核对预演输入指纹，发生变化即以 <code>PREVIEW_STALE</code> 终止。</li>
       <li>已审对象内容变化时生成器拒绝覆盖；<code>--reset --force</code> 是显式高风险操作。</li>
       <li>ReviewPlan 保存内容哈希；dispatch 和 apply 都再次校验，冲突不覆盖。</li>
       <li>同一对象存在活动 ReviewQueue 时禁止重复送审。</li>
@@ -368,7 +378,7 @@ py -3 gigahistoria.py review compact `
         <tr><td>P2</td><td>分片尝试日志、失败分片重试、ReviewBatch/ModelRun 保留期清理、README 和命令统一</td><td><span class="badge done">已完成</span></td></tr>
       </tbody>
     </table>
-    <p>当前自动化测试覆盖生成保护、Windows 原子写退避、B5 状态、深层目录和关联对象范围追溯、简繁篇名与注本篇章识别、Evidence 快照门禁、混合快照阻断、approved Evidence 过滤、Package 生成与人工交付字段、事务恢复、compact 防误删、发布门禁、显式确认、dry-run 无副作用、平台分配字段、审核派发/回写、B11 和 YAML 空值字符串往返，共 55 项。</p>
+    <p>当前自动化测试覆盖生成保护、Windows 原子写退避、B5 状态、深层目录和关联对象范围追溯、简繁篇名与注本篇章识别、Evidence 快照门禁、混合快照阻断、approved Evidence 过滤、Package 生成与人工交付字段、事务恢复、compact 防误删、发布门禁、显式确认、dry-run 无副作用、平台分配字段、审核派发/回写、B11、预演竞态、阶段失效、上传配额和 YAML 空值字符串往返，共 112 项。</p>
   </section>
 
   <section id="example">
@@ -430,16 +440,16 @@ py -3 gigahistoria.py review compact `
       <tbody>
         <tr><td>0 初始化与校验</td><td><code>layout init</code> 建目录；<code>validate local/schema</code> 校验布局、字段、链接、哈希和 Base 合同</td><td>完成飞书授权；确认本地为权威源</td><td>不产生审核记录；当前合同为 Data 184 + Review 76 = 260 字段</td><td>字段合同在 <code>91_scripts/settings.py</code></td></tr>
         <tr><td>1 原始资料登记</td><td>登记 1 个 IngestionBatch、6 Source、6 SourceFile</td><td>人工指定导入范围、批次说明和 include_in_base</td><td>只写本地；不镜像到 Data Base</td><td><code>00_inbox/01_source/02_source_file</code></td></tr>
-        <tr><td>2 目标基础层</td><td><code>generate traceability</code> 生成项羽本纪 1 Chapter、221 Segment、468 CorpusSegment</td><td>核对篇章边界、段落切分和句级切分</td><td>本地新增对象；工作台仍为空</td><td>对应业务 Markdown 和 content_hash</td></tr>
-        <tr><td>3 参考基础层</td><td>生成集解/索隐/正义 3 Chapter、141 Segment、141 CorpusSegment</td><td>确认注评来源著作和篇章定位；汉书/资治通鉴暂缓并写理由</td><td>本地进入 Evidence 索引范围；工作台仍为空</td><td>正式 Scope 定义与 ECS 覆盖条目</td></tr>
+        <tr><td>2 目标基础层</td><td><code>generate traceability</code> 只生成项羽本纪 Chapter 与 Segment，不生成 CorpusSegment</td><td>核对篇章边界和段落切分</td><td>本地新增基础追溯对象；工作台仍为空</td><td>对应业务 Markdown 和 content_hash</td></tr>
+        <tr><td>3 参考基础层</td><td>集解/索隐/正义先生成 Chapter 与 Segment；Evidence 使用独立的 <code>evidence corpus-prepare</code> 完成参考语料句级拆分</td><td>确认注评来源著作和篇章定位；后续可增补索引范围</td><td>本地进入 Evidence 索引范围；工作台仍为空</td><td>正式 Scope 定义与 ECS 覆盖条目</td></tr>
         <tr><td>B1 Chapter</td><td>既有计划 <code>RP_20260719_084922_B1_9B7555</code> 完成 dispatch、refresh、apply</td><td>郭和立于 2026-07-19 审核“同意”</td><td>项羽本纪 Chapter 为 approved；远端记录后来 compact</td><td><code>review_history/chapter/ch_src_han_001_0007.ndjson</code> 与 corrections</td></tr>
         <tr><td>B2 Segment</td><td>正式计划 <code>RP_20260726_102700_B2_E275C2</code>：221 条、1 批，依赖 B1</td><td>尚未送审；下一步选择该批 dispatch</td><td>Segment 221 条为 revised；远端新增量为 0</td><td><code>RB_20260726_CH0007_B2_SEG_469F_001</code></td></tr>
-        <tr><td>4 语义生成</td><td><code>generate semantic</code> 生成 Element 1,350、Entity 714、Relation 51、Term 5</td><td>人工后续分别在 B3/B5/B6/B7/B10 审核</td><td>只改本地业务对象；Evidence/Assessment 不在该命令中生成</td><td>业务 Markdown、ID registry、对象哈希</td></tr>
+        <tr><td>4 Element 草案</td><td>B2 完成后，<code>generate element</code> 运行模型1抽取、模型2复核和脚本定位；只写 Segment 链接及 Segment 内偏移</td><td>B3 审核类型、值和偏移</td><td><code>corpus_segment_id</code>、<code>entity_id</code> 暂为空；Evidence/Assessment 不生成</td><td>Element Markdown、模型运行记录和对象哈希</td></tr>
         <tr><td>B3 Element Draft</td><td><code>RP_20260726_102702_B3_716998</code>：500+500+350，共 1,350 条，三批均依赖 B2</td><td>尚未送审；审核类型、值和偏移</td><td>Element B3 状态 revised；远端新增量 0</td><td><code>RB_20260726_CH0007_B3_ELE_6A1F_001</code>、<code>RB_20260726_CH0007_B3_ELE_6A1F_002</code>、<code>RB_20260726_CH0007_B3_ELE_6A1F_003</code></td></tr>
-        <tr><td>B4 CorpusSegment</td><td><code>RP_20260726_102704_B4_C70CAF</code>：468 条、1 批，依赖全部 B3 批次</td><td>尚未送审；审核句界、原文、偏移和基础置信</td><td>目标 CorpusSegment 468 条 revised；参考 CorpusSegment 141 条 draft_ai</td><td><code>RB_20260726_CH0007_B4_COR_7F52_001</code></td></tr>
-        <tr><td>B5 Element Bind</td><td><code>RP_20260726_102739_B5_008441</code>：500+500+350，共 1,350 条，依赖 B4</td><td>尚未送审；审核 Element 与 CorpusSegment/Entity 绑定</td><td>B3/B5 使用独立阶段状态，不互相覆盖</td><td><code>RB_20260726_CH0007_B5_ELE_2351_001</code>、<code>RB_20260726_CH0007_B5_ELE_2351_002</code>、<code>RB_20260726_CH0007_B5_ELE_2351_003</code></td></tr>
+        <tr><td>B4 CorpusSegment</td><td>B3 全部审定后执行 <code>generate corpus-split</code>；模型1语义切分、模型2独立复核，脚本硬校验后才写入，再创建依赖全部 B3 批次的 B4 计划</td><td>审核句界、语义完整性、原文、偏移和基础置信</td><td>所有句段逐字拼回原 Segment；每个已批准 Element 完整落入且只落入一个 CorpusSegment；此时尚不绑定</td><td>双模型运行记录、CorpusSegment Markdown、对象哈希与 B4 ReviewBatch</td></tr>
+        <tr><td>B5 Element Bind</td><td>B4 完成后先运行 <code>generate element-bind</code>，按 Segment 内区间唯一匹配已批准 CorpusSegment，再创建 B5 计划</td><td>审核 Element 与 CorpusSegment/Entity 绑定；无法唯一绑定者先修复，不得送审</td><td>B3/B5 使用独立阶段状态；绑定步骤生成 Entity、Term、ExternalCharacter，不生成 Relation</td><td>Element 绑定结果及后续语义候选 Markdown</td></tr>
         <tr><td>B6 Entity</td><td><code>RP_20260726_102742_B6_FB7C19</code>：500+214，共 714 条，依赖全部 B5 批次</td><td>尚未送审；审核规范名、类型、别名和篇内消歧</td><td>714 Entity revised；Element 双向引用复核错误为 0</td><td><code>RB_20260726_CH0007_B6_ENT_9546_001</code>、<code>RB_20260726_CH0007_B6_ENT_9546_002</code></td></tr>
-        <tr><td>B7 Relation</td><td><code>RP_20260726_102743_B7_28CE36</code>：51 条、1 批，依赖全部 B6 批次</td><td>尚未送审；审核 from/to、谓词、类型和时间</td><td>51 Relation revised；业务键重复为 0</td><td><code>RB_20260726_CH0007_B7_REL_E95B_001</code></td></tr>
+        <tr><td>B7 Relation</td><td>B6 完成后在独立 Relation 菜单运行双模型推理和脚本硬校验，再创建 B7 计划</td><td>审核 from/to、方向、原文谓词、来源 Element、类型、时间与推断强度</td><td>旧试运行 51 条因缺少来源 Element 被识别为旧结果并锁定；新流程不覆盖或混写</td><td><code>.gigahistoria/relation_runs</code>、Relation Markdown、ModelRun 与 B7 ReviewBatch</td></tr>
         <tr><td>5 EvidenceScope</td><td>创建正式 Scope <code>ES_B9FF3BEBF628F1C4</code>，supersede 测试 Scope</td><td>人工确认 required/optional、篇章范围和排除理由</td><td>不写工作台；本地登记唯一 active Scope</td><td><code>.gigahistoria/evidence_scopes/ES_B9FF3BEBF628F1C4.json</code></td></tr>
         <tr><td>6 覆盖快照</td><td><code>evidence index</code> 固化 468 目标 + 141 注评定位，共 609 条</td><td>核对 required 来源 complete；确认索隐零命中也属于已检索结果</td><td>不写工作台；当前唯一 active 快照为 <code>ECS_849E09B4FFDF8B85A3C3</code></td><td><code>.gigahistoria/evidence_snapshots/ECS_849E09B4FFDF8B85A3C3.json</code></td></tr>
         <tr><td>7 Evidence 候选</td><td><code>evidence candidates</code> 生成 341 候选和 341 Evidence Markdown</td><td>此时不填写结论</td><td>Evidence 为 draft_ai；工作台仍为空</td><td><code>.gigahistoria/evidence_candidates/ECS_849E09B4FFDF8B85A3C3/</code> 与 <code>08_evidence</code></td></tr>
@@ -506,7 +516,7 @@ py -3 gigahistoria.py review compact `
         <tr><td>可视化依赖</td><td>UI requirements 补齐 httpx2；公开 UI 继续调用同一 CLI/内部模块</td><td>界面不复制状态机，测试环境可复现</td></tr>
       </tbody>
     </table>
-    <p>最终复核结果：<code>55 passed</code>，<code>compileall</code> 通过，本地 3,449 个对象
+    <p>最终复核结果：<code>112 passed</code>，<code>compileall</code> 通过，本地 10,300 个对象
       <code>invalid=0</code>；在线 schema 为 Data Base <code>184/184</code>、Review Base
       <code>76/76</code>、合计 <code>260/260</code>。当前公开 review 命令包含 plan、dispatch、refresh、
       apply、finalize、revise、resubmit、cancel、archive、publish、rollback 和 compact，不再包含 claim/release。</p>
@@ -606,8 +616,26 @@ py -3 gigahistoria.py review stage-waive --stage B11_cross_chapter_merge `
     <ul>
       <li>第一轮：全量单元测试修复兼容用例后通过。</li>
       <li>第二轮：路径越界、事务中断、锁所有权、飞书读写超时策略共 29 个定向测试通过。</li>
-      <li>第三轮：全量 <code>60 passed</code>、Python <code>compileall</code> 通过、可视化前端生产构建通过；冗余扫描移除两个未使用导入。</li>
+      <li>第三轮：Python <code>compileall</code>、全量自动测试、真实本地完整性检查与可视化前端生产构建全部通过。</li>
     </ul>
+  </section>
+  <section id="reliability-20260815">
+    <h2>十、现行可靠性与对抗性约束</h2>
+    <table>
+      <thead><tr><th>风险</th><th>现行约束</th><th>本地证据</th></tr></thead>
+      <tbody>
+        <tr><td>部分计划提前完成阶段</td><td>StageGate 必须覆盖当前篇章该阶段全部适用对象；每个对象还须有决定、内容哈希一致的 applied ReviewQueue。B11 仅按显式候选集形成门。</td><td><code>stage_states</code>、<code>applied_content_hash</code></td></tr>
+        <tr><td>只改状态冒充修订</td><td>修订必须改变已有业务字段或正文；主键、类型、审核状态、版本和同步字段禁止编辑，业务哈希不变即拒绝。</td><td>操作台修订编辑器、<code>revision_before_hash/revision_after_hash</code></td></tr>
+        <tr><td>上游修改后下游仍有效</td><td>读取完成门时重新核对全量对象和阶段专用哈希；不一致时当前门及下游门失效。只读总览不落盘，正式执行在全局锁内持久化失效。</td><td><code>invalidated_by_event_id</code></td></tr>
+        <tr><td>拒绝对象继续派生</td><td>生成、ReviewPlan 和阶段全集按上游依赖排除 rejected 对象；对象文件保留审计但不进入下游。</td><td>Segment→Corpus/Element、Element→Entity、Entity→Relation 等依赖索引</td></tr>
+        <tr><td>陈旧预演排队后执行</td><td>确认时保存业务数据、计划、队列、批次、阶段门和 Evidence 控制文件指纹；任务获得锁后再次核对，不一致返回 <code>PREVIEW_STALE</code>。</td><td><code>control.db</code> Preview 与 Job 事件</td></tr>
+        <tr><td>任务半失败</td><td>纯本地生成、Evidence、计划、修订、发布与回滚任务在锁内建立文件事务。飞书写操作保留分片日志和稳定 ID，不执行会抹除续传证据的整任务回滚。</td><td><code>.gigahistoria/task_transactions</code>（执行中）、<code>transactions</code>、传输日志</td></tr>
+        <tr><td>Evidence 校验超时</td><td>候选注册表一次扫描、Evidence→Snapshot 一次映射、每个共享快照只验证一次。</td><td>10,300 个本地对象完整检查约 8 秒，invalid=0</td></tr>
+        <tr><td>远程上传耗尽容量</td><td>单文件 50 MB；默认每人每日 20 个/200 MB；隔离区总量 2 GB；并发上传使用专用锁，异常清理孤儿文件。</td><td><code>control.db submissions</code> 与贡献者配额面板</td></tr>
+      </tbody>
+    </table>
+    <p>失效阶段重新创建计划时，操作台自动把原 approved/rejected 对象纳入重审；普通未开始阶段仍只选择 draft_ai/revised。审核人目录不预置任何姓名，由管理员从当前已授权租户查询并加入；计划只能按目录中的显示名称选择，open_id 由本地目录解析。</p>
+    <p>B11 登记 not_applicable 后若后续补充显式跨篇章归并候选，创建候选计划会自动使相关篇章的 B11 与 P1 门失效，必须完成新增候选审核后才能重新交付。</p>
   </section>
 <section id="corpus-preparation-v2">
   <h2>Evidence 前置句级语料准备（现行规则）</h2>
@@ -619,7 +647,20 @@ py -3 gigahistoria.py evidence candidates --snapshot ECS_xxx</code></pre>
   <p>若改写会覆盖已审核 CorpusSegment，或使既有 EvidenceSnapshot 失效，准备命令必须阻断。只有句级检查通过后才能创建带 <code>corpus_split_policy_version=2</code> 的快照；旧策略快照不能继续生成 Evidence。</p>
   <p>最近一次审核快照目录统一为 <code>.gigahistoria/review_latest</code>；完整审核历史仍位于 <code>.gigahistoria/review_history</code>。</p>
 </section>
+<section id="portable-hardening-20260822">
+  <h2>十一、通用试用版运行边界（2026-08-22）</h2>
+  <table><thead><tr><th>能力</th><th>现行规则</th><th>失败保护</th></tr></thead><tbody>
+    <tr><td>实例连接</td><td>首次运行选择既有数据库，Doctor 只读通过后保存本机配置；一个数据库同一时间只允许一个控制台实例。</td><td>高版本控制库拒绝打开；迁移前自动备份，失败自动恢复。</td></tr>
+    <tr><td>在线/离线</td><td>后端统一输出运行能力；飞书推送、拉取、合并拉取回写和 compact 只在映射、授权与核心权限完整时开放。</td><td>绕过前端直接调用同样返回 409；本地回写已拉取结果、归档和历史不被误锁。</td></tr>
+    <tr><td>人员与权限</td><td>管理员、操作员、审核管理员、只读四级本地角色；审核人从当前飞书租户动态加入，不随程序包预置。</td><td>令牌只存哈希，后台作业固化发起人；系统配置、备份恢复、账号和不可逆操作仅限本机管理员。</td></tr>
+    <tr><td>模型密钥</td><td>模型元数据存当前数据库，API Key 由 Windows 当前用户 DPAPI 加密并存于本机 LocalAppData。</td><td>不进入数据库、备份、诊断或 ZIP；密文篡改拒绝，跨数据库、跨用户和跨机器不能混用。</td></tr>
+    <tr><td>史料候选</td><td>未知来源先标记 <code>U_待分类</code>，可解析和进入候选区，但必须人工完成正式分类和书目字段后才能创建导入批次。</td><td>不再用“文学演绎”作为静默默认值，正式书目保存与导入门同时阻断待分类记录。</td></tr>
+    <tr><td>备份恢复</td><td>控制库使用 SQLite 快照，其余文件使用 SHA-256 清单；恢复只创建全新副本并运行 Doctor。</td><td>预演不落盘，目标覆盖、嵌套目录、备份篡改和路径穿越全部拒绝。</td></tr>
+    <tr><td>支持诊断</td><td>脱敏包仅含环境、Doctor、目录计数、控制库版本、模型配置数量和聚合访问日志。</td><td>不收集正文、IP、账号标识、请求体、令牌或密钥；访问日志 10 MB 轮转并保留 5 代。</td></tr>
+    <tr><td>适配边界</td><td>B1-B11 只依赖统一审核平台协议；当前内置 Feishu/lark-cli 适配器。模型工作流使用 OpenAI-compatible HTTPS 连接。</td><td>平台能力与业务状态机分离，替换适配器不改变本地主键、StageGate、ReviewPlan 和回写历史。</td></tr>
+  </tbody></table>
+</section>
 </main>
-<footer>Gigahistoria 工作流设计 · 更新于 2026-07-29</footer>
+<footer>Gigahistoria 工作流设计 · 更新于 2026-08-22</footer>
 </body>
 </html>

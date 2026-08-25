@@ -3,21 +3,50 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import unicodedata
 
 
-VAULT_ROOT = Path(__file__).resolve().parents[1]
+APPLICATION_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)).resolve()
+
+
+def _vault_root() -> Path:
+    configured = os.environ.get("GIGAHISTORIA_HOME", "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        raise RuntimeError(
+            "便携版必须通过 --home 或 GIGAHISTORIA_HOME 连接既有数据库"
+        )
+    return Path(__file__).resolve().parents[1]
+
+
+def resource_path(*parts: str) -> Path:
+    return APPLICATION_ROOT.joinpath(*parts)
+
+
+def _app_version() -> str:
+    configured = os.environ.get("GIGAHISTORIA_APP_VERSION", "").strip()
+    if configured:
+        return configured
+    version_path = resource_path("VERSION")
+    if version_path.is_file():
+        return version_path.read_text(encoding="utf-8").strip() or "dev"
+    return "dev"
+
+
+VAULT_ROOT = _vault_root()
 CONTROL_ROOT = VAULT_ROOT / ".gigahistoria"
+APP_VERSION = _app_version()
 SCHEMA_VERSION = "3.0.0"
 CONTENT_VERSION = "1"
 
 TITLE_KEY_TRANSLATION = str.maketrans(
     {
-        "项": "項", "纪": "紀", "传": "傳", "书": "書", "礼": "禮",
+        "项": "項", "纪": "紀", "记": "記", "传": "傳", "书": "書", "礼": "禮",
         "乐": "樂", "历": "歷", "吕": "呂", "齐": "齊", "赵": "趙",
         "韩": "韓", "陈": "陳", "吴": "吳", "刘": "劉", "荆": "荊",
         "卫": "衛", "张": "張", "孙": "孫", "货": "貨", "殖": "殖",
@@ -35,6 +64,9 @@ def normalize_title_key(value: object) -> str:
 FEISHU_CONFIG_PATH = Path(
     os.environ.get("GIGAHISTORIA_FEISHU_CONFIG", CONTROL_ROOT / "feishu_tables.json")
 )
+FEISHU_MODE = os.environ.get("GIGAHISTORIA_FEISHU_MODE", "lark_cli").strip()
+if FEISHU_MODE not in {"disabled", "lark_cli"}:
+    raise ValueError("GIGAHISTORIA_FEISHU_MODE must be disabled or lark_cli")
 
 
 def _load_feishu_config() -> dict[str, object]:
@@ -193,10 +225,13 @@ LOCAL_CONTROL_FIELDS = {
     "remote_deleted_record_id",
     "transaction_snapshot",
     "revision_note",
+    "revision_before_hash",
+    "revision_after_hash",
     "stage_review_statuses",
     "object_previous_review_status",
     "review_status",
     "applied_decision",
+    "applied_content_hash",
     "decision_pulled_at",
     "history_event_id",
     "object_content_hash",
@@ -591,7 +626,6 @@ SELECT_VALUE_ALIASES = {
     "license_type": {"public_domain": "CC0"},
 }
 
-
 def normalize_select_value(field_name: str, value: object) -> object:
     if not isinstance(value, str):
         return value
@@ -599,14 +633,7 @@ def normalize_select_value(field_name: str, value: object) -> object:
 
 
 def source_profile(title: str) -> dict[str, str]:
-    fallback_key = hashlib.sha256(title.encode("utf-8")).hexdigest()[:10]
-    return SOURCE_PROFILES.get(
-        title,
-        {
-            "source_key": f"SRC_USER_{fallback_key.upper()}",
-            "subdir": f"src_user_{fallback_key}",
-            "dynasty": "UNK",
-            "classification": "D_文学演绎",
-            "independence_group": title,
-        },
-    )
+    # Imported lazily to avoid a settings/catalog import cycle during startup.
+    from source_catalog import source_profile_for
+
+    return source_profile_for(title)

@@ -21,6 +21,7 @@ from directory_layout import (
 )
 from settings import (
     CONTROL_ROOT,
+    EXPECTED_SELECT_OPTIONS,
     PIPELINE_STAGES,
     REVIEW_TABLES,
     STAGE_DEFAULT_STATUSES,
@@ -31,7 +32,6 @@ from settings import (
     normalize_title_key,
 )
 from sync_feishu import (
-    LarkClient,
     LarkError,
     REVIEW_HASH_IGNORED,
     VaultIndex,
@@ -42,6 +42,7 @@ from sync_feishu import (
     source_context,
     unwrap_cell,
 )
+from review_platform import ReviewPlatformClient
 from vault_io import (
     atomic_write_json,
     content_hash,
@@ -167,6 +168,13 @@ def _review_hash_ignored(stage: str) -> set[str]:
     return ignored
 
 
+def _stage_gate_hash_ignored(stage: str) -> set[str]:
+    ignored = _review_hash_ignored(stage)
+    if stage == "B4_corpus_segment":
+        ignored.update({"active_assessment_id", "final_confidence", "content_version"})
+    return ignored
+
+
 def _safe_state_token(value: str) -> str:
     token = re.sub(r"[^A-Za-z0-9_.-]+", "_", value.strip())
     return token or "GLOBAL"
@@ -174,7 +182,8 @@ def _safe_state_token(value: str) -> str:
 
 def stage_gate_path(chapter_id: str, stage: str) -> Path:
     return (
-        CONTROL_ROOT / "stage_states"
+        CONTROL_ROOT
+        / "stage_states"
         / _safe_state_token(chapter_id or "GLOBAL")
         / f"{_safe_state_token(stage)}.json"
     )
@@ -196,6 +205,34 @@ def _write_stage_gate(payload: dict[str, Any]) -> Path:
     return path
 
 
+def _invalidate_stage_gates(
+    stage: str,
+    chapter_ids: Iterable[str],
+    event_id: str,
+    dry_run: bool = False,
+) -> int:
+    stages = list(PIPELINE_STAGES)
+    if stage not in stages:
+        return 0
+    affected_stages = stages[stages.index(stage) :]
+    invalidated = 0
+    for chapter_id in sorted(set(chapter_ids)):
+        for affected_stage in affected_stages:
+            gate = read_stage_gate(chapter_id, affected_stage)
+            if not gate or gate.get("state") == "invalidated":
+                continue
+            invalidated += 1
+            if dry_run:
+                continue
+            gate["previous_state"] = gate.get("state", "")
+            gate["state"] = "invalidated"
+            gate["reason"] = f"invalidated by rollback of {event_id} at {stage}"
+            gate["invalidated_by_event_id"] = event_id
+            gate["invalidated_at"] = now_text()
+            _write_stage_gate(gate)
+    return invalidated
+
+
 def show_stage_gate(
     stage: str,
     chapter_id: str | None = None,
@@ -208,9 +245,7 @@ def show_stage_gate(
     stage_state_root = CONTROL_ROOT / "stage_states"
     return [
         json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(
-            stage_state_root.glob(f"*/{_safe_state_token(stage)}.json")
-        )
+        for path in sorted(stage_state_root.glob(f"*/{_safe_state_token(stage)}.json"))
     ]
 
 
@@ -239,6 +274,17 @@ def waive_stage(
         raise ReviewWorkflowError("Only downstream pipeline stages can be waived")
     if not chapter_id.strip() or not reason.strip():
         raise ReviewWorkflowError("Stage waiver requires chapter_id and reason")
+    existing_gate = read_stage_gate(chapter_id, stage)
+    if existing_gate and existing_gate.get("state") in {
+        "completed",
+        "not_applicable",
+        "applied",
+        "archived",
+        "published",
+    }:
+        raise ReviewWorkflowError(
+            f"Stage is already complete or waived: {stage} / {chapter_id}"
+        )
     payload = {
         "schema": "gigahistoria.stage_gate",
         "schema_version": 1,
@@ -265,7 +311,7 @@ def require_stage_gate(
     chapter_id: str,
     allowed: set[str] | None = None,
 ) -> dict[str, Any]:
-    gate = read_stage_gate(chapter_id, stage)
+    gate = validate_stage_gate(chapter_id, stage)
     allowed_states = allowed or {"completed", "not_applicable"}
     if not gate or gate.get("state") not in allowed_states:
         state = gate.get("state", "missing") if gate else "missing"
@@ -288,7 +334,9 @@ def write_plan(plan: dict[str, Any]) -> Path:
     path = review_plan_path(str(plan["plan_id"]))
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp.write_text(
+        json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     replace_with_retry(temp, path)
     return path
 
@@ -326,7 +374,17 @@ def _batch_selector(value: str | None, maximum: int) -> set[int]:
 
 
 def _scope(path: Path, fields: dict[str, Any]) -> dict[str, str]:
-    source_id, source_name, chapter_id, chapter_title, _ = source_context(path, fields)
+    try:
+        source_id, source_name, chapter_id, chapter_title, _ = source_context(
+            path, fields
+        )
+    except ValueError:
+        source_id = link_target(fields.get("source_id"))
+        source_name = str(fields.get("source_name") or source_id)
+        chapter_id = link_target(fields.get("chapter_id"))
+        chapter_title = str(
+            fields.get("chapter_title") or fields.get("chapter_name") or chapter_id
+        )
     parts = path.relative_to(VAULT_ROOT).parts
     source_key = next((part for part in parts if part.startswith("src_")), "")
     return {
@@ -338,19 +396,178 @@ def _scope(path: Path, fields: dict[str, Any]) -> dict[str, str]:
     }
 
 
-def _matches_scope(scope: dict[str, str], source: str | None, chapter: str | None) -> bool:
+def _matches_scope(
+    scope: dict[str, str], source: str | None, chapter: str | None
+) -> bool:
     if source:
         source_values = {scope["source_id"], scope["source_name"], scope["source_key"]}
         if source not in source_values:
             return False
     if chapter:
         chapter_values = {scope["chapter_id"], scope["chapter_title"]}
-        if (
-            chapter not in chapter_values
-            and normalize_title_key(chapter)
-            not in {normalize_title_key(value) for value in chapter_values}
-        ):
+        if chapter not in chapter_values and normalize_title_key(chapter) not in {
+            normalize_title_key(value) for value in chapter_values
+        }:
             return False
+    return True
+
+
+def review_dependency_index() -> dict[str, Any]:
+    rejected_segments: set[str] = set()
+    approved_segments: set[str] = set()
+    invalid_corpus_from_segment: set[str] = set()
+    invalid_corpus: set[str] = set()
+    approved_corpus: set[str] = set()
+    invalid_elements_b3: set[str] = set()
+    invalid_elements_b5: set[str] = set()
+    approved_elements_b5: set[str] = set()
+    invalid_entities: set[str] = set()
+    approved_entities: set[str] = set()
+    corpus_chapters: dict[str, str] = {}
+    element_chapters: dict[str, str] = {}
+    entity_chapters: dict[str, set[str]] = defaultdict(set)
+    bound_entity_chapters: dict[str, set[str]] = defaultdict(set)
+
+    def keys(path: Path, fields: dict[str, Any], id_field: str) -> set[str]:
+        return {path.stem, str(fields.get(id_field, ""))} - {""}
+
+    for path in iter_notes(VAULT_ROOT / "04_segment"):
+        fields, _body = read_note(path)
+        if fields.get("type") != "segment":
+            continue
+        if fields.get("review_status") == "rejected":
+            rejected_segments.update(keys(path, fields, "segment_id"))
+        elif fields.get("review_status") in {"approved", "published"}:
+            approved_segments.update(keys(path, fields, "segment_id"))
+    for path in iter_notes(VAULT_ROOT / "05_corpus_segment"):
+        fields, _body = read_note(path)
+        if fields.get("type") != "corpus_segment":
+            continue
+        corpus_keys = keys(path, fields, "corpus_segment_id")
+        chapter_id = link_target(fields.get("chapter_id"))
+        for key in corpus_keys:
+            corpus_chapters[key] = chapter_id
+        if link_target(fields.get("segment_id")) in rejected_segments:
+            invalid_corpus_from_segment.update(corpus_keys)
+        if (
+            fields.get("review_status") == "rejected"
+            or corpus_keys & invalid_corpus_from_segment
+        ):
+            invalid_corpus.update(corpus_keys)
+        elif fields.get("review_status") in {"approved", "published"}:
+            approved_corpus.update(corpus_keys)
+    for path in iter_notes(VAULT_ROOT / "06_element"):
+        fields, _body = read_note(path)
+        if fields.get("type") != "element":
+            continue
+        element_keys = keys(path, fields, "element_id")
+        chapter_id = corpus_chapters.get(
+            link_target(fields.get("corpus_segment_id")), ""
+        )
+        for key in element_keys:
+            element_chapters[key] = chapter_id
+        entity_id = link_target(fields.get("entity_id"))
+        if entity_id and chapter_id:
+            bound_entity_chapters[entity_id].add(chapter_id)
+        if (
+            fields.get("review_status") == "rejected"
+            or link_target(fields.get("segment_id")) in rejected_segments
+        ):
+            invalid_elements_b3.update(element_keys)
+        if (
+            _stage_status(fields, "B5_element_bind") == "rejected"
+            or element_keys & invalid_elements_b3
+        ):
+            invalid_elements_b5.update(element_keys)
+        elif fields.get("review_status") in {"approved", "published"} and _stage_status(
+            fields, "B5_element_bind"
+        ) in {"approved", "published"}:
+            approved_elements_b5.update(element_keys)
+    for path in iter_notes(VAULT_ROOT / "07_entity"):
+        fields, _body = read_note(path)
+        if fields.get("type") != "entity":
+            continue
+        element_ids = {link_target(value) for value in fields.get("element_ids", [])}
+        entity_keys = keys(path, fields, "entity_id")
+        chapters = {
+            element_chapters.get(element_id, "") for element_id in element_ids
+        } - {""}
+        for key in entity_keys:
+            chapters.update(bound_entity_chapters.get(key, set()))
+        for key in entity_keys:
+            entity_chapters[key].update(chapters)
+        if fields.get("review_status") == "rejected" or (
+            element_ids and element_ids <= invalid_elements_b5
+        ):
+            invalid_entities.update(entity_keys)
+        elif fields.get("review_status") in {"approved", "published"}:
+            approved_entities.update(entity_keys)
+    return {
+        "rejected_segments": rejected_segments,
+        "approved_segments": approved_segments,
+        "invalid_corpus_from_segment": invalid_corpus_from_segment,
+        "invalid_corpus": invalid_corpus,
+        "approved_corpus": approved_corpus,
+        "invalid_elements_b3": invalid_elements_b3,
+        "invalid_elements_b5": invalid_elements_b5,
+        "approved_elements_b5": approved_elements_b5,
+        "invalid_entities": invalid_entities,
+        "approved_entities": approved_entities,
+        "corpus_chapters": corpus_chapters,
+        "element_chapters": element_chapters,
+        "entity_chapters": dict(entity_chapters),
+    }
+
+
+def _eligible_stage_object(
+    stage: str,
+    fields: dict[str, Any],
+    index: dict[str, Any],
+) -> bool:
+    corpus_id = link_target(fields.get("corpus_segment_id"))
+    if stage == "B3_element_draft":
+        segment_id = link_target(fields.get("segment_id"))
+        return bool(segment_id) and segment_id in index["approved_segments"]
+    if stage == "B4_corpus_segment":
+        return link_target(fields.get("segment_id")) not in index["rejected_segments"]
+    if stage == "B5_element_bind":
+        return (
+            fields.get("review_status") != "rejected"
+            and bool(corpus_id)
+            and corpus_id in index["approved_corpus"]
+        )
+    if stage == "B6_entity":
+        element_ids = {link_target(value) for value in fields.get("element_ids", [])}
+        return not element_ids or not element_ids <= index["invalid_elements_b5"]
+    if stage == "B7_relation":
+        endpoint_ids = {
+            link_target(fields.get("from_entity_id")),
+            link_target(fields.get("to_entity_id")),
+        } - {""}
+        source_element_id = link_target(fields.get("source_element_id"))
+        source_chapter = index.get("element_chapters", {}).get(source_element_id, "")
+        endpoint_chapters = index.get("entity_chapters", {})
+        return (
+            len(endpoint_ids) == 2
+            and endpoint_ids <= index["approved_entities"]
+            and bool(source_element_id)
+            and source_element_id in index["approved_elements_b5"]
+            and bool(source_chapter)
+            and all(
+                source_chapter in endpoint_chapters.get(endpoint_id, set())
+                for endpoint_id in endpoint_ids
+            )
+            and bool(str(fields.get("action_predicate", "")).strip())
+            and fields.get("relation_type")
+            in EXPECTED_SELECT_OPTIONS[("relation", "relation_type")]
+        )
+    if stage in {"B8_evidence", "B9_confidence"}:
+        return corpus_id not in index["invalid_corpus"]
+    if stage == "B10_term":
+        return (
+            link_target(fields.get("source_element_id"))
+            not in index["invalid_elements_b5"]
+        )
     return True
 
 
@@ -412,10 +629,13 @@ def create_review_plan(
     accepted_statuses = set(
         statuses or STAGE_DEFAULT_STATUSES.get(stage, ("draft_ai", "revised"))
     )
+    dependency_index = review_dependency_index()
     selected: list[dict[str, Any]] = []
     for path in iter_notes(VAULT_ROOT / spec.directory):
         fields, body = read_note(path)
         if fields.get("type") != object_type:
+            continue
+        if not _eligible_stage_object(stage, fields, dependency_index):
             continue
         if accepted_statuses and _stage_status(fields, stage) not in accepted_statuses:
             continue
@@ -429,7 +649,7 @@ def create_review_plan(
                 "content_hash": content_hash(
                     fields,
                     body,
-                    _review_hash_ignored(stage),
+                    _stage_gate_hash_ignored(stage),
                 ),
                 "content_version": str(fields.get("content_version", "1")),
                 **scope,
@@ -442,24 +662,28 @@ def create_review_plan(
 
     if stage == "B8_evidence":
         from evidence_workflow import (
-            snapshot_for_evidence,
+            snapshots_for_evidence,
             validate_evidence_gate,
         )
 
-        gate_errors = validate_evidence_gate([row["object_id"] for row in selected])
+        evidence_ids = [str(row["object_id"]) for row in selected]
+        snapshot_map = snapshots_for_evidence(evidence_ids)
+        gate_errors = validate_evidence_gate(evidence_ids, snapshot_map)
         if gate_errors:
-            raise ReviewWorkflowError("B8 Evidence gate failed: " + "; ".join(gate_errors[:10]))
-        for row in selected:
-            row["evidence_snapshot_id"] = snapshot_for_evidence(
-                str(row["object_id"])
+            raise ReviewWorkflowError(
+                "B8 Evidence gate failed: " + "; ".join(gate_errors[:10])
             )
+        for row in selected:
+            row["evidence_snapshot_id"] = snapshot_map[str(row["object_id"])]
     if stage == "B9_confidence":
         missing_snapshot = []
         for row in selected:
             fields, body = read_note(VAULT_ROOT / row["source_path"])
             snapshots = re.findall(r"\bECS_[A-Z0-9]+\b", body)
             if not snapshots:
-                missing_snapshot.append(str(fields.get("assessment_id", row["object_id"])))
+                missing_snapshot.append(
+                    str(fields.get("assessment_id", row["object_id"]))
+                )
             elif len(set(snapshots)) == 1:
                 row["evidence_snapshot_id"] = snapshots[0]
         if missing_snapshot:
@@ -523,7 +747,9 @@ def create_review_plan(
         scope_token = _chapter_token(chapter_id) if chapter_id != "GLOBAL" else "GLOBAL"
         object_token = OBJECT_TOKENS.get(object_type, "OBJ")
         stage_token = stage.split("_", 1)[0]
-        batch_dependencies = explicit_dependencies or _local_dependencies(stage, chapter_id)
+        batch_dependencies = explicit_dependencies or _local_dependencies(
+            stage, chapter_id
+        )
         for start in range(0, len(rows), batch_size):
             sequence = start // batch_size + 1
             batch_id = (
@@ -576,17 +802,23 @@ def create_b11_review_plan(
     if not 1 <= batch_size <= 500:
         raise ReviewWorkflowError("ReviewBatch size must be between 1 and 500")
     if not candidate_file.exists():
-        raise ReviewWorkflowError(f"B11 candidate file does not exist: {candidate_file}")
+        raise ReviewWorkflowError(
+            f"B11 candidate file does not exist: {candidate_file}"
+        )
     raw = json.loads(candidate_file.read_text(encoding="utf-8-sig"))
     candidates = raw.get("candidates", []) if isinstance(raw, dict) else raw
     if not isinstance(candidates, list) or not candidates:
-        raise ReviewWorkflowError("B11 candidate file must contain a non-empty candidate list")
+        raise ReviewWorkflowError(
+            "B11 candidate file must contain a non-empty candidate list"
+        )
 
     rows: list[dict[str, Any]] = []
     for candidate in candidates:
         if not isinstance(candidate, dict):
             raise ReviewWorkflowError("Every B11 candidate must be a JSON object")
-        member_ids = sorted(set(str(value) for value in candidate.get("member_entity_ids", [])))
+        member_ids = sorted(
+            set(str(value) for value in candidate.get("member_entity_ids", []))
+        )
         survivor_id = str(candidate.get("proposed_survivor_id", ""))
         if len(member_ids) < 2 or survivor_id not in member_ids:
             raise ReviewWorkflowError(
@@ -598,7 +830,9 @@ def create_b11_review_plan(
         for entity_id in member_ids:
             path = _find_entity_by_id(entity_id)
             if not path:
-                raise ReviewWorkflowError(f"B11 member Entity not found locally: {entity_id}")
+                raise ReviewWorkflowError(
+                    f"B11 member Entity not found locally: {entity_id}"
+                )
             fields, body = read_note(path)
             entity_paths[entity_id] = path
             entity_types.add(str(fields.get("entity_type", "")))
@@ -621,14 +855,24 @@ def create_b11_review_plan(
         )
         candidate_id = str(payload.get("candidate_id", ""))
         if not candidate_id:
-            candidate_id = "B11C_" + sha256_text(
-                json.dumps(payload, ensure_ascii=False, sort_keys=True)
-            )[:16].upper()
+            candidate_id = (
+                "B11C_"
+                + sha256_text(json.dumps(payload, ensure_ascii=False, sort_keys=True))[
+                    :16
+                ].upper()
+            )
             payload["candidate_id"] = candidate_id
-        chapter_ids = [str(value) for value in payload.get("member_chapter_ids", []) if value]
-        anchor_chapter = str(payload.get("anchor_chapter_id") or (chapter_ids[0] if chapter_ids else "GLOBAL"))
+        chapter_ids = [
+            str(value) for value in payload.get("member_chapter_ids", []) if value
+        ]
+        anchor_chapter = str(
+            payload.get("anchor_chapter_id")
+            or (chapter_ids[0] if chapter_ids else "GLOBAL")
+        )
         candidate_hash = sha256_text(
-            json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            json.dumps(
+                payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+            )
         )
         rows.append(
             {
@@ -640,7 +884,9 @@ def create_b11_review_plan(
                 "source_name": "",
                 "source_key": "",
                 "chapter_id": anchor_chapter,
-                "chapter_title": str(payload.get("anchor_chapter_title", anchor_chapter)),
+                "chapter_title": str(
+                    payload.get("anchor_chapter_title", anchor_chapter)
+                ),
                 "candidate_payload": payload,
             }
         )
@@ -657,7 +903,9 @@ def create_b11_review_plan(
     for chapter_id, chapter_rows in sorted(grouped.items()):
         discovered_dependencies: set[str] = set()
         for row in chapter_rows:
-            for member_chapter in row["candidate_payload"].get("member_chapter_ids", []):
+            for member_chapter in row["candidate_payload"].get(
+                "member_chapter_ids", []
+            ):
                 discovered_dependencies.update(
                     _local_dependencies("B11_cross_chapter_merge", str(member_chapter))
                 )
@@ -704,6 +952,30 @@ def create_b11_review_plan(
         "object_count": len(rows),
         "batches": batches,
     }
+    affected_chapters = {
+        str(chapter_id)
+        for row in rows
+        for chapter_id in (
+            [row["chapter_id"]]
+            + list(row["candidate_payload"].get("member_chapter_ids", []))
+        )
+        if chapter_id
+    }
+    invalidation_id = (
+        "B11CAND_"
+        + sha256_text(
+            json.dumps(
+                [row["content_hash"] for row in rows],
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        )[:16].upper()
+    )
+    _invalidate_stage_gates(
+        "B11_cross_chapter_merge",
+        affected_chapters,
+        invalidation_id,
+    )
     write_plan(plan)
     return plan
 
@@ -840,7 +1112,7 @@ def _queue_id(stage: str, object_id: str, review_round: int = 1) -> str:
 
 
 def _remote_record_ids(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     spec: TableSpec,
     key_field: str,
     filter_json: dict[str, Any] | None = None,
@@ -861,7 +1133,7 @@ def _remote_record_ids(
 
 
 def _wait_for_remote_record_id(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     spec: TableSpec,
     key_field: str,
     key_value: str,
@@ -905,38 +1177,53 @@ def _local_queue_rows(stage: str, batch_id: str) -> list[dict[str, Any]]:
     ]
 
 
-def _gate_object_rows(
+def _completed_scope_object_rows(
     stage: str,
-    batches: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    chapter_id: str,
+    source: str = "",
+    chapter: str = "",
+    dependency_index: dict[str, Any] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Return the complete current stage scope, or None while any object is unfinished."""
+    object_type, _data_layer = PIPELINE_STAGES[stage]
+    spec = TYPE_TO_SPEC[object_type]
     rows: list[dict[str, Any]] = []
-    for batch in batches:
-        for queue in _local_queue_rows(stage, str(batch["batch_id"])):
-            decision = str(
-                queue.get("applied_decision")
-                or queue.get("human_decision")
-                or ""
-            )
-            source_path = str(queue.get("source_path", ""))
-            current_hash = str(queue.get("content_hash", ""))
-            if source_path:
-                path = VAULT_ROOT / source_path
-                if path.exists():
-                    fields, body = read_note(path)
-                    current_hash = content_hash(
-                        fields,
-                        body,
-                        _review_hash_ignored(stage),
-                    )
-            rows.append(
-                {
-                    "object_type": str(queue.get("object_type", "")),
-                    "object_id": str(queue.get("object_id", "")),
-                    "source_path": source_path,
-                    "decision": decision,
-                    "content_hash": current_hash,
-                }
-            )
+    dependency_index = dependency_index or review_dependency_index()
+    for path in iter_notes(VAULT_ROOT / spec.directory):
+        fields, body = read_note(path)
+        if fields.get("type") != object_type:
+            continue
+        if not _eligible_stage_object(stage, fields, dependency_index):
+            continue
+        scope = _scope(path, fields)
+        if chapter_id != "GLOBAL" and scope["chapter_id"] != chapter_id:
+            continue
+        if not _matches_scope(scope, source or None, chapter or None):
+            continue
+        decision = _stage_status(fields, stage)
+        if decision not in FINAL_DECISIONS:
+            return None
+        if stage == "P1_package_delivery" and not (
+            decision == "approved"
+            and fields.get("client_delivery_status") == "completed"
+            and fields.get("status") == "delivered"
+        ):
+            return None
+        rows.append(
+            {
+                "object_type": object_type,
+                "object_id": str(fields.get(spec.id_field) or path.stem),
+                "source_path": path.relative_to(VAULT_ROOT).as_posix(),
+                "decision": decision,
+                "content_hash": content_hash(
+                    fields,
+                    body,
+                    _review_hash_ignored(stage),
+                ),
+            }
+        )
+    if not rows:
+        return None
     return sorted(
         rows,
         key=lambda row: (
@@ -945,6 +1232,110 @@ def _gate_object_rows(
             row["source_path"],
         ),
     )
+
+
+def _applied_stage_coverage(stage: str) -> set[tuple[str, str, str]]:
+    covered: set[tuple[str, str, str]] = set()
+    for path in iter_notes(VAULT_ROOT / "13_review" / "review_queue" / stage):
+        fields, _body = read_note(path)
+        decision = str(fields.get("applied_decision", ""))
+        if (
+            fields.get("local_apply_status") != "applied"
+            or decision not in FINAL_DECISIONS
+        ):
+            continue
+        covered.add(
+            (
+                str(fields.get("source_path", "")),
+                decision,
+                str(
+                    fields.get("applied_content_hash")
+                    or fields.get("content_hash")
+                    or ""
+                ),
+            )
+        )
+    return covered
+
+
+def _scope_has_applied_review_coverage(
+    stage: str,
+    objects: list[dict[str, Any]],
+) -> bool:
+    covered = _applied_stage_coverage(stage)
+    return all(
+        (row["source_path"], row["decision"], row["content_hash"]) in covered
+        for row in objects
+    )
+
+
+def _b11_gate_object_rows(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for batch in batches:
+        for queue in _local_queue_rows(
+            "B11_cross_chapter_merge", str(batch["batch_id"])
+        ):
+            decision = str(queue.get("applied_decision", ""))
+            if (
+                queue.get("local_apply_status") != "applied"
+                or decision not in FINAL_DECISIONS
+            ):
+                continue
+            rows.append(
+                {
+                    "object_type": "entity_merge_candidate",
+                    "object_id": str(queue.get("object_id", "")),
+                    "source_path": "",
+                    "decision": decision,
+                    "content_hash": str(queue.get("content_hash", "")),
+                }
+            )
+    return sorted(rows, key=lambda row: row["object_id"])
+
+
+def validate_stage_gate(
+    chapter_id: str,
+    stage: str,
+    persist: bool = True,
+    dependency_index: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    gate = read_stage_gate(chapter_id, stage)
+    if not gate or gate.get("state") != "completed":
+        return gate
+    if stage == "B11_cross_chapter_merge":
+        current_objects = _b11_gate_object_rows(
+            [{"batch_id": batch_id} for batch_id in gate.get("batch_ids", [])]
+        )
+    else:
+        current_objects = _completed_scope_object_rows(
+            stage,
+            chapter_id,
+            str(gate.get("source", "")),
+            str(gate.get("chapter", "")),
+            dependency_index,
+        )
+    current_hash = (
+        sha256_text(json.dumps(current_objects, ensure_ascii=False, sort_keys=True))
+        if current_objects is not None
+        else ""
+    )
+    if current_hash == str(gate.get("snapshot_hash", "")):
+        return gate
+    stale_id = (
+        "STALE_"
+        + sha256_text(
+            f"{chapter_id}|{stage}|{gate.get('snapshot_hash', '')}|{current_hash}"
+        )[:20].upper()
+    )
+    if persist:
+        _invalidate_stage_gates(stage, [chapter_id], stale_id)
+        return read_stage_gate(chapter_id, stage)
+    stale_gate = dict(gate)
+    stale_gate["previous_state"] = gate.get("state", "")
+    stale_gate["state"] = "invalidated"
+    stale_gate["reason"] = f"current stage scope no longer matches {stale_id}"
+    stale_gate["invalidated_by_event_id"] = stale_id
+    return stale_gate
 
 
 def _write_completed_stage_gates(plan: dict[str, Any]) -> int:
@@ -961,43 +1352,34 @@ def _write_completed_stage_gates(plan: dict[str, Any]) -> int:
             for batch in batches
             for row in _local_queue_rows(stage, str(batch["batch_id"]))
         ]
-        if (
-            not queue_rows
-            or any(
-                not row.get("applied_decision")
-                or row.get("local_apply_status") != "applied"
-                or row.get("applied_decision") == "needs_revision"
-                for row in queue_rows
-            )
+        if not queue_rows or any(
+            not row.get("applied_decision")
+            or row.get("local_apply_status") != "applied"
+            or row.get("applied_decision") == "needs_revision"
+            for row in queue_rows
         ):
             continue
-        if stage == "P1_package_delivery":
-            valid_delivery = False
-            for row in queue_rows:
-                source_path = str(row.get("source_path", ""))
-                if not source_path:
-                    continue
-                fields, _body = read_note(VAULT_ROOT / source_path)
-                valid_delivery = (
-                    row.get("applied_decision") == "approved"
-                    and fields.get("client_delivery_status") == "completed"
-                    and fields.get("status") == "delivered"
-                )
-                if valid_delivery:
-                    break
-            if not valid_delivery:
+        sample = next(
+            (item for batch in batches for item in batch.get("objects", [])),
+            {},
+        )
+        if stage == "B11_cross_chapter_merge":
+            objects = _b11_gate_object_rows(batches)
+            if not objects:
                 continue
-        objects = _gate_object_rows(stage, batches)
+        else:
+            objects = _completed_scope_object_rows(
+                stage,
+                chapter_id,
+                str(sample.get("source_name", "")),
+                str(sample.get("chapter_title", "")),
+            )
+            if objects is None or not _scope_has_applied_review_coverage(
+                stage, objects
+            ):
+                continue
         snapshot_hash = sha256_text(
             json.dumps(objects, ensure_ascii=False, sort_keys=True)
-        )
-        sample = next(
-            (
-                item
-                for batch in batches
-                for item in batch.get("objects", [])
-            ),
-            {},
         )
         _write_stage_gate(
             {
@@ -1010,9 +1392,7 @@ def _write_completed_stage_gates(plan: dict[str, Any]) -> int:
                 "state": "completed",
                 "reason": "",
                 "plan_id": str(plan["plan_id"]),
-                "batch_ids": [
-                    str(batch["batch_id"]) for batch in batches
-                ],
+                "batch_ids": [str(batch["batch_id"]) for batch in batches],
                 "objects": objects,
                 "snapshot_hash": snapshot_hash,
                 "completed_at": now_text(),
@@ -1039,10 +1419,22 @@ def _backfill_stage_gate(
         return None
     if any(int(fields.get("needs_revision_count", 0) or 0) for fields in batch_fields):
         return None
-    batches = [{"batch_id": batch_id} for batch_id in dependencies]
-    objects = _gate_object_rows(stage, batches)
-    if objects and any(row["decision"] == "needs_revision" for row in objects):
-        return None
+    sample_fields = batch_fields[0]
+    if stage == "B11_cross_chapter_merge":
+        objects = _b11_gate_object_rows(
+            [{"batch_id": batch_id} for batch_id in dependencies]
+        )
+        if not objects:
+            return None
+    else:
+        objects = _completed_scope_object_rows(
+            stage,
+            chapter_id,
+            str(sample_fields.get("source_name", "")),
+            str(sample_fields.get("chapter_title", "")),
+        )
+        if objects is None or not _scope_has_applied_review_coverage(stage, objects):
+            return None
     payload = {
         "schema": "gigahistoria.stage_gate",
         "schema_version": 1,
@@ -1060,11 +1452,7 @@ def _backfill_stage_gate(
         ),
         "completed_at": str(
             max(
-                (
-                    fields.get("completed_at")
-                    or fields.get("started_at")
-                    or now_text()
-                )
+                (fields.get("completed_at") or fields.get("started_at") or now_text())
                 for fields in batch_fields
             )
         ),
@@ -1083,7 +1471,7 @@ def _require_previous_stage_gate(
     previous = STAGE_DEPENDENCIES.get(stage)
     if not previous:
         return None
-    gate = read_stage_gate(chapter_id, previous)
+    gate = validate_stage_gate(chapter_id, previous)
     if not gate:
         gate = _backfill_stage_gate(
             previous,
@@ -1100,7 +1488,7 @@ def _require_previous_stage_gate(
 
 
 def _write_model_run(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     batch: dict[str, Any],
     started_at: str,
     completed_at: str,
@@ -1130,7 +1518,11 @@ def _write_model_run(
             "so token and cost fields are zero."
         ),
     }
-    payload = {key: value for key, value in fields.items() if key != "type" and value not in ("", None)}
+    payload = {
+        key: value
+        for key, value in fields.items()
+        if key != "type" and value not in ("", None)
+    }
     model_spec = REVIEW_TABLES["model_run"]
     record_id = _remote_record_ids(client, model_spec, "run_id").get(run_id, "")
     result = client.record_upsert(model_spec, payload, record_id)
@@ -1157,7 +1549,7 @@ def _write_model_run(
 
 
 def dispatch_review_plan(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     plan_id: str,
     batches: str | None = None,
     dry_run: bool = False,
@@ -1183,6 +1575,7 @@ def dispatch_review_plan(
         "blocked_data_sync",
         "blocked_stage_gate",
         "blocked_snapshot",
+        "dispatching",
     }
     for batch in plan["batches"]:
         if batch["index"] not in chosen or batch["state"] not in dispatchable_states:
@@ -1293,7 +1686,9 @@ def dispatch_review_plan(
             "data_layer": plan["selection"]["data_layer"],
             "pipeline_stage": plan["selection"]["stage"],
             "chapter_id": batch["chapter_id"],
-            "depends_on_batch_id": json.dumps(batch["depends_on_batch_id"], ensure_ascii=False),
+            "depends_on_batch_id": json.dumps(
+                batch["depends_on_batch_id"], ensure_ascii=False
+            ),
             "operator": os.environ.get("USERNAME", "script"),
             "total_count": len(batch["objects"]),
             "approved_count": 0,
@@ -1548,9 +1943,7 @@ def dispatch_review_plan(
 
         created = existing
         failed = 0
-        transfer_log_path = (
-            CONTROL_ROOT / "transfer_logs" / f"{batch['batch_id']}.json"
-        )
+        transfer_log_path = CONTROL_ROOT / "transfer_logs" / f"{batch['batch_id']}.json"
         if transfer_log_path.exists():
             transfer_log = json.loads(transfer_log_path.read_text(encoding="utf-8"))
         else:
@@ -1583,14 +1976,19 @@ def dispatch_review_plan(
                 response = client.batch_create(
                     queue_spec,
                     names,
-                    [[payload.get(name) for name in names] for _, _, payload, _ in chunk],
+                    [
+                        [payload.get(name) for name in names]
+                        for _, _, payload, _ in chunk
+                    ],
                 )
                 record_ids = extract_batch_ids(response)
                 if len(record_ids) != len(chunk):
                     raise LarkError(
                         f"ReviewQueue create returned {len(record_ids)} IDs for {len(chunk)} rows"
                     )
-                for (object_path, raw_queue, _payload, digest), record_id in zip(chunk, record_ids):
+                for (object_path, raw_queue, _payload, digest), record_id in zip(
+                    chunk, record_ids
+                ):
                     queue_fields = {
                         "type": "review_queue",
                         **raw_queue,
@@ -1604,7 +2002,9 @@ def dispatch_review_plan(
                         queue_fields.setdefault(field_name, "")
                     write_note(
                         review_queue_path(
-                            plan["selection"]["stage"], batch["batch_id"], raw_queue["queue_id"]
+                            plan["selection"]["stage"],
+                            batch["batch_id"],
+                            raw_queue["queue_id"],
                         ),
                         queue_fields,
                         f"# ReviewQueue {raw_queue['queue_id']}\n\n- Object: `{object_path.relative_to(VAULT_ROOT)}`",
@@ -1641,7 +2041,9 @@ def dispatch_review_plan(
         transfer_log["updated_at"] = now_text()
         atomic_write_json(transfer_log_path, transfer_log)
 
-        transfer_status = "running" if failed == 0 else ("failed" if created == 0 else "partial")
+        transfer_status = (
+            "running" if failed == 0 else ("failed" if created == 0 else "partial")
+        )
         completed_at = now_text()
         client.record_upsert(
             batch_spec,
@@ -1665,7 +2067,9 @@ def dispatch_review_plan(
         for field_name in batch_schema:
             batch_fields.setdefault(field_name, "")
         write_note(
-            review_batch_path(plan["selection"]["stage"], batch["batch_id"], started_at),
+            review_batch_path(
+                plan["selection"]["stage"], batch["batch_id"], started_at
+            ),
             batch_fields,
             f"# ReviewBatch {batch['batch_id']}\n\nCreated from local ReviewPlan `{plan_id}`.",
         )
@@ -1700,13 +2104,23 @@ def dispatch_review_plan(
     return result_counts
 
 
-def _queue_rows_for_batch(client: LarkClient, batch_id: str) -> dict[str, dict[str, Any]]:
+def _queue_rows_for_batch(
+    client: ReviewPlatformClient, batch_id: str
+) -> dict[str, dict[str, Any]]:
     rows = client.record_list(
         REVIEW_TABLES["review_queue"],
         [
-            "queue_id", "human_decision", "review_comments", "review_status",
-            "content_hash", "reviewer", "reviewed_at", "assignee",
-            "assignment_status", "local_apply_status", "applied_at",
+            "queue_id",
+            "human_decision",
+            "review_comments",
+            "review_status",
+            "content_hash",
+            "reviewer",
+            "reviewed_at",
+            "assignee",
+            "assignment_status",
+            "local_apply_status",
+            "applied_at",
         ],
         {"logic": "and", "conditions": [["batch_id", "==", batch_id]]},
     )
@@ -1766,9 +2180,7 @@ def _local_transaction(
     affected_paths: Iterable[Path],
 ):
     snapshot_path = CONTROL_ROOT / "transactions" / f"{event_id}.json"
-    journal_path = (
-        CONTROL_ROOT / "transactions" / "events" / f"{event_id}.json"
-    )
+    journal_path = CONTROL_ROOT / "transactions" / "events" / f"{event_id}.json"
     snapshot_files(VAULT_ROOT, affected_paths, snapshot_path)
     journal = {
         "schema": "gigahistoria.local_transaction",
@@ -1799,7 +2211,7 @@ def _local_transaction(
 
 
 def refresh_reviews(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     plan_id: str,
     batches: str | None = None,
     apply: bool = False,
@@ -1807,6 +2219,7 @@ def refresh_reviews(
 ) -> dict[str, int]:
     plan = read_plan(plan_id)
     chosen = _batch_selector(batches, len(plan["batches"]))
+    pulled_at = now_text()
     counts = {
         "approved": 0,
         "rejected": 0,
@@ -1820,12 +2233,16 @@ def refresh_reviews(
 
     for batch in plan["batches"]:
         if batch["index"] not in chosen or batch["state"] not in {
-            "dispatched", "reviewing", "review_completed", "partial"
+            "dispatched",
+            "reviewing",
+            "review_completed",
+            "partial",
         }:
             continue
+        batch_counts_before = counts.copy()
         remote_rows = _queue_rows_for_batch(client, batch["batch_id"])
         decision_records: dict[tuple[str, str], list[str]] = defaultdict(list)
-        reviewed_at = now_text()
+        reviewed_at = pulled_at
         local_queue_paths = list(
             iter_notes(
                 VAULT_ROOT
@@ -1860,7 +2277,9 @@ def refresh_reviews(
             fields["local_apply_status"] = "decision_pulled"
             write_note(path, fields, body)
             counts[decision] += 1
-            record_id = str(remote.get("record_id") or fields.get("feishu_record_id", ""))
+            record_id = str(
+                remote.get("record_id") or fields.get("feishu_record_id", "")
+            )
             if record_id:
                 decision_records[(decision, effective_reviewer)].append(record_id)
 
@@ -1886,9 +2305,7 @@ def refresh_reviews(
         needs_revision = counts_for_batch(local_queue_paths, "needs_revision")
         total = len(batch["objects"])
         status = (
-            "completed"
-            if approved + rejected + needs_revision == total
-            else "running"
+            "completed" if approved + rejected + needs_revision == total else "running"
         )
         patch: dict[str, Any] = {
             "approved_count": approved,
@@ -1912,6 +2329,16 @@ def refresh_reviews(
         batch["approved_count"] = approved
         batch["rejected_count"] = rejected
         batch["needs_revision_count"] = needs_revision
+        batch["last_pull_at"] = pulled_at
+        batch["last_pull_result"] = {
+            "remote_records": len(remote_rows),
+            "approved": counts["approved"] - batch_counts_before["approved"],
+            "rejected": counts["rejected"] - batch_counts_before["rejected"],
+            "needs_revision": (
+                counts["needs_revision"] - batch_counts_before["needs_revision"]
+            ),
+            "incomplete": counts["incomplete"] - batch_counts_before["incomplete"],
+        }
 
     plan["state"] = (
         "review_completed"
@@ -1919,6 +2346,14 @@ def refresh_reviews(
         else "reviewing"
     )
     plan["updated_at"] = now_text()
+    plan["last_pull_at"] = pulled_at
+    plan["last_pull_result"] = {
+        "approved": counts["approved"],
+        "rejected": counts["rejected"],
+        "needs_revision": counts["needs_revision"],
+        "incomplete": counts["incomplete"],
+        "conflicts": counts["conflicts"],
+    }
     write_plan(plan)
     if apply:
         applied = apply_review_decisions(client, plan_id, batches, reviewer_id)
@@ -1928,7 +2363,7 @@ def refresh_reviews(
 
 
 def compact_review_queue(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     keep_completed_batches: int = 1,
     dry_run: bool = True,
     confirm: bool = False,
@@ -1961,13 +2396,13 @@ def compact_review_queue(
         else:
             active_batch_ids.add(batch_id)
     completed.sort()
-    retained_completed = {
-        batch_id
-        for _completed_at, batch_id in completed[-keep_completed_batches:]
-    } if keep_completed_batches else set()
+    retained_completed = (
+        {batch_id for _completed_at, batch_id in completed[-keep_completed_batches:]}
+        if keep_completed_batches
+        else set()
+    )
     completion_by_batch = {
-        batch_id: _parse_timestamp(completed_at)
-        for completed_at, batch_id in completed
+        batch_id: _parse_timestamp(completed_at) for completed_at, batch_id in completed
     }
     completed_cutoff = datetime.now() - timedelta(days=completed_retention_days)
     retained_completed.update(
@@ -2007,8 +2442,10 @@ def compact_review_queue(
             protected += 1
             continue
         local = local_queues.get(queue_id)
-        if not local or not local.get("applied_decision") or not local.get(
-            "history_event_id"
+        if (
+            not local
+            or not local.get("applied_decision")
+            or not local.get("history_event_id")
         ):
             unarchived += 1
             continue
@@ -2027,7 +2464,9 @@ def compact_review_queue(
     if not dry_run:
         for start in range(0, len(candidates), 200):
             chunk = candidates[start : start + 200]
-            client.record_delete(queue_spec, [record_id for record_id, _queue_id in chunk])
+            client.record_delete(
+                queue_spec, [record_id for record_id, _queue_id in chunk]
+            )
             deleted_at = now_text()
             for record_id, queue_id in chunk:
                 local = local_queues.get(queue_id)
@@ -2049,9 +2488,9 @@ def compact_review_queue(
         record_id = str(row.get("record_id", ""))
         if batch_id and (not record_id or record_id not in candidate_record_ids):
             batches_with_remaining_remote_queue.add(batch_id)
-    eligible_batch_ids = ({
-        batch_id for _completed_at, batch_id in completed
-    } - retained_completed) - batches_with_remaining_remote_queue
+    eligible_batch_ids = (
+        {batch_id for _completed_at, batch_id in completed} - retained_completed
+    ) - batches_with_remaining_remote_queue
     batch_candidates: list[tuple[str, str]] = []
     for row in client.record_list(
         REVIEW_TABLES["review_batch"],
@@ -2095,7 +2534,9 @@ def compact_review_queue(
         ):
             for start in range(0, len(rows), 200):
                 chunk = rows[start : start + 200]
-                client.record_delete(spec, [record_id for record_id, _batch_id in chunk])
+                client.record_delete(
+                    spec, [record_id for record_id, _batch_id in chunk]
+                )
         deleted_at = now_text()
         for directory, id_field, rows in (
             ("13_review/review_batch", "batch_id", batch_candidates),
@@ -2132,7 +2573,10 @@ def counts_for_batch(paths: Iterable[Path], decision: str) -> int:
     total = 0
     for path in paths:
         fields, _ = read_note(path)
-        if fields.get("human_decision") == decision and str(fields.get("review_comments", "")).strip():
+        if (
+            fields.get("human_decision") == decision
+            and str(fields.get("review_comments", "")).strip()
+        ):
             total += 1
     return total
 
@@ -2140,7 +2584,10 @@ def counts_for_batch(paths: Iterable[Path], decision: str) -> int:
 def _find_entity_by_id(entity_id: str) -> Path | None:
     for path in iter_notes(VAULT_ROOT / "07_entity"):
         fields, _ = read_note(path)
-        if fields.get("type") == "entity" and str(fields.get("entity_id", "")) == entity_id:
+        if (
+            fields.get("type") == "entity"
+            and str(fields.get("entity_id", "")) == entity_id
+        ):
             return path
     return None
 
@@ -2153,7 +2600,12 @@ def _find_note_by_stem(directory: str, stem: str) -> Path | None:
 def _b11_snapshot_paths() -> list[Path]:
     paths = [
         path
-        for directory in ("06_element", "07_entity", "10_relation", "12_package_manifest")
+        for directory in (
+            "06_element",
+            "07_entity",
+            "10_relation",
+            "12_package_manifest",
+        )
         for path in iter_notes(VAULT_ROOT / directory)
     ]
     aliases = CONTROL_ROOT / "id_registry" / "aliases.json"
@@ -2193,7 +2645,7 @@ def _save_id_aliases(aliases: dict[str, str]) -> None:
 
 
 def _apply_b11_decision(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     queue_fields: dict[str, Any],
     decision: str,
 ) -> tuple[int, int]:
@@ -2205,7 +2657,9 @@ def _apply_b11_decision(
         return 0, 1
     survivor_id = str(payload.get("proposed_survivor_id", ""))
     member_ids = [str(value) for value in payload.get("member_entity_ids", [])]
-    member_paths = {entity_id: _find_entity_by_id(entity_id) for entity_id in member_ids}
+    member_paths = {
+        entity_id: _find_entity_by_id(entity_id) for entity_id in member_ids
+    }
     survivor_path = member_paths.get(survivor_id)
     if (
         not survivor_path
@@ -2267,7 +2721,9 @@ def _apply_b11_decision(
             for value in re.split(r"[\n,]+", str(absorbed_fields.get("aliases", "")))
             if value.strip()
         )
-    aliases = list(dict.fromkeys(value for value in aliases if value and value != canonical_name))
+    aliases = list(
+        dict.fromkeys(value for value in aliases if value and value != canonical_name)
+    )
     survivor_fields["aliases"] = ",".join(aliases)
     survivor_fields["element_ids"] = survivor_elements
     try:
@@ -2345,7 +2801,7 @@ def _apply_b11_decision(
 
 
 def apply_review_decisions(
-    client: LarkClient,
+    client: ReviewPlatformClient,
     plan_id: str,
     batches: str | None = None,
     reviewer_id: str | None = None,
@@ -2435,7 +2891,9 @@ def apply_review_decisions(
                         "review_comments": comments,
                         "content_hash": queue_fields.get("content_hash", ""),
                         "content_snapshot": queue_fields.get("detail_payload", ""),
-                        "transaction_snapshot": snapshot_path.relative_to(VAULT_ROOT).as_posix(),
+                        "transaction_snapshot": snapshot_path.relative_to(
+                            VAULT_ROOT
+                        ).as_posix(),
                         "applied_at": applied_at,
                     }
                     _save_review_event(event)
@@ -2483,7 +2941,9 @@ def apply_review_decisions(
         queue_fields, queue_body = read_note(queue_path)
         before_status = str(object_fields.get("review_status", ""))
         before_version = str(object_fields.get("content_version", "1"))
-        object_type = str(queue_fields.get("object_type", object_fields.get("type", "")))
+        object_type = str(
+            queue_fields.get("object_type", object_fields.get("type", ""))
+        )
         object_id = str(
             queue_fields.get("object_id")
             or object_fields.get(TYPE_TO_SPEC[object_type].id_field)
@@ -2516,10 +2976,9 @@ def apply_review_decisions(
                     )
                     if previous_assessment_path:
                         affected_paths.append(previous_assessment_path)
-            assessment_changed = (
-                str(object_fields.get("adjustment_reason", "")) != comments
-                or not bool(object_fields.get("is_current"))
-            )
+            assessment_changed = str(
+                object_fields.get("adjustment_reason", "")
+            ) != comments or not bool(object_fields.get("is_current"))
             object_fields["adjustment_reason"] = comments
             if assessment_changed:
                 _bump_content_version(object_fields)
@@ -2568,10 +3027,8 @@ def apply_review_decisions(
                     corpus_fields.get("final_confidence", ""),
                 )
                 if (
-                    corpus_fields.get("active_assessment_id")
-                    != active_assessment_id
-                    or corpus_fields.get("final_confidence")
-                    != final_confidence
+                    corpus_fields.get("active_assessment_id") != active_assessment_id
+                    or corpus_fields.get("final_confidence") != final_confidence
                 ):
                     corpus_fields["active_assessment_id"] = active_assessment_id
                     corpus_fields["final_confidence"] = final_confidence
@@ -2584,6 +3041,11 @@ def apply_review_decisions(
                 "object_id": object_id,
                 "source_path": object_path.relative_to(VAULT_ROOT).as_posix(),
                 "pipeline_stage": plan["selection"]["stage"],
+                "chapter_id": str(
+                    queue_fields.get("chapter_id")
+                    or link_target(object_fields.get("chapter_id"))
+                    or ""
+                ),
                 "plan_id": plan_id,
                 "batch_id": queue_fields.get("batch_id", ""),
                 "queue_id": queue_fields.get("queue_id", ""),
@@ -2599,9 +3061,7 @@ def apply_review_decisions(
                 "before_review_status": before_status,
                 "after_review_status": decision,
                 "before_content_version": before_version,
-                "after_content_version": str(
-                    object_fields.get("content_version", "1")
-                ),
+                "after_content_version": str(object_fields.get("content_version", "1")),
                 "reviewed_at": queue_fields.get("reviewed_at", ""),
                 "decision_pulled_at": queue_fields.get(
                     "decision_pulled_at",
@@ -2611,6 +3071,11 @@ def apply_review_decisions(
             }
             _save_review_event(event)
             queue_fields["applied_decision"] = decision
+            queue_fields["applied_content_hash"] = content_hash(
+                object_fields,
+                object_body,
+                _stage_gate_hash_ignored(plan["selection"]["stage"]),
+            )
             queue_fields["history_event_id"] = event["review_event_id"]
             queue_fields["review_sync_status"] = "applied"
             mark_apply_state(queue_fields, "applied", applied_at)
@@ -2658,9 +3123,47 @@ def _find_queue_path(queue_id: str) -> Path:
     raise ReviewWorkflowError(f"ReviewQueue not found: {queue_id}")
 
 
+REVISION_PROTECTED_FIELDS = {
+    "type",
+    "review_status",
+    "stage_review_statuses",
+    "content_version",
+    "feishu_record_id",
+    "last_sync",
+    "sync_content_hash",
+    "review_queue_record_id",
+    "review_queue_hash",
+    "review_comments",
+    "human_decision",
+}
+
+
+def editable_revision_content(queue_id: str) -> dict[str, Any]:
+    queue_path = _find_queue_path(queue_id)
+    queue_fields, _queue_body = read_note(queue_path)
+    object_path = VAULT_ROOT / str(queue_fields.get("source_path", ""))
+    if not object_path.exists():
+        raise ReviewWorkflowError(f"Reviewed object no longer exists: {object_path}")
+    fields, body = read_note(object_path)
+    object_type = str(fields.get("type", ""))
+    spec = TYPE_TO_SPEC.get(object_type)
+    protected = set(REVISION_PROTECTED_FIELDS)
+    if spec:
+        protected.add(spec.id_field)
+    return {
+        "object_path": object_path.relative_to(VAULT_ROOT).as_posix(),
+        "editable_fields": {
+            key: value for key, value in fields.items() if key not in protected
+        },
+        "body": body,
+    }
+
+
 def revise_review_queue(
     queue_id: str,
     revision_note: str,
+    field_updates: dict[str, Any] | None = None,
+    revised_body: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     queue_path = _find_queue_path(queue_id)
@@ -2671,25 +3174,59 @@ def revise_review_queue(
     if not object_path.exists():
         raise ReviewWorkflowError(f"Reviewed object no longer exists: {object_path}")
     fields, body = read_note(object_path)
-    event_id = "REVISION_" + sha256_text(
-        f"{queue_id}|{revision_note}|{content_hash(fields, body)}"
-    )[:20].upper()
-    snapshot_path = CONTROL_ROOT / "transactions" / f"{event_id}.json"
+    object_type = str(fields.get("type", ""))
+    spec = TYPE_TO_SPEC.get(object_type)
+    protected = set(REVISION_PROTECTED_FIELDS)
+    if spec:
+        protected.add(spec.id_field)
+    updates = field_updates or {}
+    unknown = sorted(set(updates) - set(fields))
+    forbidden = sorted(set(updates) & protected)
+    if unknown:
+        raise ReviewWorkflowError(
+            "Revision contains unknown fields: " + ", ".join(unknown)
+        )
+    if forbidden:
+        raise ReviewWorkflowError(
+            "Revision cannot modify protected fields: " + ", ".join(forbidden)
+        )
+    revised_fields = dict(fields)
+    revised_fields.update(updates)
+    next_body = body if revised_body is None else revised_body
+    stage = str(queue_fields.get("pipeline_stage", ""))
+    comparison_ignored = _review_hash_ignored(stage) | {"content_version"}
+    before_hash = content_hash(fields, body, comparison_ignored)
+    after_hash = content_hash(revised_fields, next_body, comparison_ignored)
+    if before_hash == after_hash:
+        raise ReviewWorkflowError(
+            "Revision must change at least one business field or the object body"
+        )
+    event_id = (
+        "REVISION_"
+        + sha256_text(f"{queue_id}|{revision_note}|{before_hash}|{after_hash}")[
+            :20
+        ].upper()
+    )
     if not dry_run:
-        snapshot_files(VAULT_ROOT, [object_path], snapshot_path)
-        _set_stage_status(fields, str(queue_fields.get("pipeline_stage", "")), "revised")
-        try:
-            fields["content_version"] = str(int(fields.get("content_version", 1)) + 1)
-        except (TypeError, ValueError):
-            fields["content_version"] = "2"
-        write_note(object_path, fields, body)
-        queue_fields["revision_note"] = revision_note
-        queue_fields["review_sync_status"] = "revised"
-        write_note(queue_path, queue_fields, queue_body)
+        with _local_transaction(event_id, [object_path, queue_path]):
+            _set_stage_status(revised_fields, stage, "revised")
+            _bump_content_version(revised_fields)
+            write_note(object_path, revised_fields, next_body)
+            queue_fields["revision_note"] = revision_note
+            queue_fields["review_sync_status"] = "revised"
+            queue_fields["revision_before_hash"] = before_hash
+            queue_fields["revision_after_hash"] = after_hash
+            write_note(queue_path, queue_fields, queue_body)
     return {
         "queue_id": queue_id,
         "object_path": object_path.relative_to(VAULT_ROOT).as_posix(),
         "event_id": event_id,
+        "changed_fields": sorted(
+            key for key, value in updates.items() if fields.get(key) != value
+        ),
+        "body_changed": body != next_body,
+        "before_hash": before_hash,
+        "after_hash": after_hash,
         "dry_run": dry_run,
     }
 
@@ -2704,8 +3241,10 @@ def resubmit_review_queue(queue_id: str) -> dict[str, Any]:
         raise ReviewWorkflowError("Object must be revised before resubmission")
     plan = create_review_plan(
         stage,
-        str(queue_fields.get("source_name") or queue_fields.get("source_id") or "") or None,
-        str(queue_fields.get("chapter_title") or queue_fields.get("chapter_id") or "") or None,
+        str(queue_fields.get("source_name") or queue_fields.get("source_id") or "")
+        or None,
+        str(queue_fields.get("chapter_title") or queue_fields.get("chapter_id") or "")
+        or None,
         1,
         ("revised",),
     )
@@ -2728,7 +3267,7 @@ def resubmit_review_queue(queue_id: str) -> dict[str, Any]:
 
 
 def cancel_review_plan(
-    client: LarkClient | None,
+    client: ReviewPlatformClient | None,
     plan_id: str,
     dry_run: bool = False,
     confirm: bool = False,
@@ -2799,9 +3338,7 @@ def cancel_review_plan(
     )
     plan_path = review_plan_path(plan_id)
     affected_paths.append(plan_path)
-    event_id = "CANCEL_" + sha256_text(
-        f"{plan_id}|{now_text()}"
-    )[:20].upper()
+    event_id = "CANCEL_" + sha256_text(f"{plan_id}|{now_text()}")[:20].upper()
     snapshot_path = CONTROL_ROOT / "transactions" / f"{event_id}.json"
     snapshot_files(VAULT_ROOT, affected_paths, snapshot_path)
     try:
@@ -2827,9 +3364,7 @@ def cancel_review_plan(
             remote_record_id = str(queue_fields.get("feishu_record_id", ""))
             queue_fields["review_sync_status"] = "cancelled"
             queue_fields["remote_deleted_record_id"] = remote_record_id
-            queue_fields["remote_deleted_at"] = (
-                cancelled_at if remote_record_id else ""
-            )
+            queue_fields["remote_deleted_at"] = cancelled_at if remote_record_id else ""
             queue_fields["feishu_record_id"] = ""
             write_note(queue_path, queue_fields, queue_body)
         plan["state"] = "cancelled"
@@ -2871,17 +3406,21 @@ def cancel_review_plan(
 
 def archive_review_plan(plan_id: str, dry_run: bool = False) -> dict[str, int]:
     plan = read_plan(plan_id)
-    if plan.get("state") not in {"applied", "cancelled", "review_completed"}:
-        raise ReviewWorkflowError("Only completed or cancelled plans can be archived")
+    if plan.get("state") not in {"applied", "cancelled"}:
+        raise ReviewWorkflowError(
+            "Only applied or cancelled plans can be archived; apply pulled review decisions first"
+        )
     if not dry_run:
+        plan["archived_from_state"] = plan["state"]
         plan["state"] = "archived"
         plan["archived_at"] = now_text()
+        plan["updated_at"] = plan["archived_at"]
         write_plan(plan)
     return {"archived_plans": 1}
 
 
 def trial_approve_review_plan(
-    client: LarkClient | None,
+    client: ReviewPlatformClient | None,
     plan_id: str,
     batches: str | None = None,
     reviewer_id: str | None = None,
@@ -2965,7 +3504,9 @@ def publish_objects(
             )
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if manifest.get("package_id") != package_id:
-            raise ReviewWorkflowError(f"Package manifest identity mismatch: {package_id}")
+            raise ReviewWorkflowError(
+                f"Package manifest identity mismatch: {package_id}"
+            )
         chapter_id = str(manifest.get("chapter_id", ""))
         require_stage_gate("P1_package_delivery", chapter_id)
         for row in manifest.get("objects", []):
@@ -2983,9 +3524,7 @@ def publish_objects(
                 )
             object_fields, object_body = read_note(object_path)
             if object_fields.get("review_status") not in {"approved", "published"}:
-                raise ReviewWorkflowError(
-                    f"Package object is not approved: {relative}"
-                )
+                raise ReviewWorkflowError(f"Package object is not approved: {relative}")
             if (
                 object_fields.get("type") == "element"
                 and _stage_status(object_fields, "B5_element_bind") != "approved"
@@ -3012,21 +3551,23 @@ def publish_objects(
         for path, (fields, body) in sorted(
             selected_by_path.items(), key=lambda item: item[0].as_posix()
         )
+        if fields.get("review_status") != "published"
     ]
     if not dry_run:
         for path, fields, body in selected:
-            event_id = "PUB_" + sha256_text(
-                f"{path.relative_to(VAULT_ROOT)}|{content_hash(fields, body)}"
-            )[:20].upper()
+            event_id = (
+                "PUB_"
+                + sha256_text(
+                    f"{path.relative_to(VAULT_ROOT)}|{content_hash(fields, body)}"
+                )[:20].upper()
+            )
             snapshot_path = CONTROL_ROOT / "transactions" / f"{event_id}.json"
             snapshot_files(VAULT_ROOT, [path], snapshot_path)
             fields["review_status"] = "published"
             write_note(path, fields, body)
             object_type = str(fields.get("type", ""))
             spec = TYPE_TO_SPEC.get(object_type)
-            object_id = str(
-                fields.get(spec.id_field) if spec else ""
-            ) or path.stem
+            object_id = str(fields.get(spec.id_field) if spec else "") or path.stem
             _save_review_event(
                 {
                     "review_event_id": event_id,
@@ -3053,6 +3594,16 @@ def rollback_review_event(
         raise ReviewWorkflowError(
             "Run rollback with --dry-run first, then use --confirm."
         )
+    rollback_path = CONTROL_ROOT / "review_history" / "rollbacks.ndjson"
+    if rollback_path.exists():
+        for line in rollback_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("review_event_id") == event_id:
+                raise ReviewWorkflowError(
+                    f"Review event already rolled back: {event_id}"
+                )
     event: dict[str, Any] | None = None
     for path in (CONTROL_ROOT / "review_history").rglob("*.ndjson"):
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -3068,24 +3619,55 @@ def rollback_review_event(
         raise ReviewWorkflowError(f"Review event not found: {event_id}")
     snapshot_value = str(event.get("transaction_snapshot", ""))
     if not snapshot_value:
-        raise ReviewWorkflowError(f"Review event has no transaction snapshot: {event_id}")
+        raise ReviewWorkflowError(
+            f"Review event has no transaction snapshot: {event_id}"
+        )
+    stage = str(event.get("pipeline_stage", ""))
+    chapter_ids: set[str] = set()
+    event_chapter_id = str(event.get("chapter_id", ""))
+    if event_chapter_id:
+        chapter_ids.add(event_chapter_id)
+    source_path = str(event.get("source_path", ""))
+    if source_path:
+        object_path = VAULT_ROOT / source_path
+        if object_path.exists():
+            fields, _body = read_note(object_path)
+            resolved_chapter = _scope(object_path, fields)["chapter_id"]
+            if resolved_chapter:
+                chapter_ids.add(resolved_chapter)
+    if stage in PIPELINE_STAGES and not chapter_ids:
+        stage_root = CONTROL_ROOT / "stage_states"
+        if stage_root.exists():
+            chapter_ids.update(
+                path.name for path in stage_root.iterdir() if path.is_dir()
+            )
     snapshot_path = VAULT_ROOT / snapshot_value
     restored = restore_snapshot(VAULT_ROOT, snapshot_path, dry_run)
+    invalidated = _invalidate_stage_gates(
+        stage,
+        chapter_ids,
+        event_id,
+        dry_run,
+    )
     if not dry_run:
-        rollback_path = CONTROL_ROOT / "review_history" / "rollbacks.ndjson"
         rollback_path.parent.mkdir(parents=True, exist_ok=True)
         with rollback_path.open("a", encoding="utf-8") as handle:
             handle.write(
                 json.dumps(
                     {
-                        "rollback_id": "RBK_" + sha256_text(event_id + now_text())[:20].upper(),
+                        "rollback_id": "RBK_"
+                        + sha256_text(event_id + now_text())[:20].upper(),
                         "review_event_id": event_id,
                         "rolled_back_at": now_text(),
                         "restored_files": restored,
+                        "invalidated_gates": invalidated,
                     },
                     ensure_ascii=False,
                     sort_keys=True,
                 )
                 + "\n"
             )
-    return {"restored_files": restored}
+    return {
+        "restored_files": restored,
+        "invalidated_gates": invalidated,
+    }

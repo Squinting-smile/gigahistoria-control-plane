@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { FileText, Loader2, LogOut, RefreshCw, Send, ShieldCheck, Upload, XCircle } from 'lucide-react'
 import { contributorApi, contributorPost, uploadSubmission } from './api'
-import type { Contributor, Submission } from './types'
+import type { Contributor, Submission, SubmissionQuota } from './types'
 
 const STATUS: Record<string, string> = {
   pending_acceptance: '待管理员接收',
   machine_check_failed: '机器检查未通过',
   accepted: '已接收',
+  imported: '已正式导入',
+  superseded: '已被新版本替代',
   rejected: '已驳回',
   withdrawn: '已撤回',
 }
@@ -14,21 +16,23 @@ const STATUS: Record<string, string> = {
 export default function SubmissionPortal() {
   const [me, setMe] = useState<Contributor | null>(null)
   const [rows, setRows] = useState<Submission[]>([])
+  const [quota, setQuota] = useState<SubmissionQuota | null>(null)
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [form, setForm] = useState({
     title: '', author: '待定', dynasty_or_period: '待定', edition: '待定',
-    chapter_scope: '全书', source_note: '', source_classification: 'D_文学演绎',
+    chapter_scope: '全书', source_note: '', source_classification: 'U_待分类',
     license_type: 'unknown', copyright_confirmed: false,
   })
 
   const refresh = async () => {
-    const [profile, submissions] = await Promise.all([
-      contributorApi<Contributor>('/me'), contributorApi<Submission[]>('/submissions'),
+    const [profile, submissions, quotaStatus] = await Promise.all([
+      contributorApi<Contributor>('/me'), contributorApi<Submission[]>('/submissions'), contributorApi<SubmissionQuota>('/quota'),
     ])
     setMe(profile)
     setRows(submissions)
+    setQuota(quotaStatus)
   }
 
   useEffect(() => { refresh().catch(error => setNotice({ kind: 'error', text: error.message })) }, [])
@@ -63,6 +67,7 @@ export default function SubmissionPortal() {
     <main className="submit-main">
       {notice && <div className={`notice ${notice.kind}`}><span>{notice.text}</span><button onClick={() => setNotice(null)}><XCircle size={16}/></button></div>}
       <div className="submit-title"><div><span>CONTRIBUTOR PORTAL</span><h1>原始语料提交</h1></div><button className="icon-button" title="刷新" onClick={() => refresh()}><RefreshCw size={17}/></button></div>
+      {quota && <div className="pull-status completed"><ShieldCheck size={17}/><span><strong>今日已提交 {quota.daily_files}/{quota.daily_file_limit} 个文件</strong><small>今日容量 {(quota.daily_bytes / 1048576).toFixed(1)}/{(quota.daily_byte_limit / 1048576).toFixed(0)} MB · 隔离区总量 {(quota.total_bytes / 1048576).toFixed(1)}/{(quota.total_byte_limit / 1048576).toFixed(0)} MB</small></span></div>}
       <section className="upload-workspace">
         <div className="upload-form">
           <label><span>史料名称</span><input value={form.title} maxLength={120} onChange={e => update('title', e.target.value)}/></label>
@@ -71,7 +76,7 @@ export default function SubmissionPortal() {
             <label><span>时代</span><input value={form.dynasty_or_period} onChange={e => update('dynasty_or_period', e.target.value)}/></label>
             <label><span>版本</span><input value={form.edition} onChange={e => update('edition', e.target.value)}/></label>
             <label><span>篇章范围</span><input value={form.chapter_scope} onChange={e => update('chapter_scope', e.target.value)}/></label>
-            <label><span>史料分类</span><select value={form.source_classification} onChange={e => update('source_classification', e.target.value)}><option>A_正史</option><option>B_权威注疏考据</option><option>C_通鉴史论</option><option>D_文学演绎</option></select></label>
+            <label><span>史料分类</span><select value={form.source_classification} onChange={e => update('source_classification', e.target.value)}><option value="U_待分类">待管理员分类</option><option>A_正史</option><option>B_权威注疏考据</option><option>C_通鉴史论</option><option>D_文学演绎</option></select></label>
             <label><span>许可类型</span><select value={form.license_type} onChange={e => update('license_type', e.target.value)}><option value="unknown">待核定</option><option value="CC0">CC0</option><option value="CC-BY">CC BY</option><option value="public_domain">公版</option></select></label>
           </div>
           <label><span>来源与书目说明</span><textarea value={form.source_note} maxLength={2000} onChange={e => update('source_note', e.target.value)}/></label>

@@ -139,6 +139,8 @@ def _scope_corpus_prepare_plan(scope_id: str) -> dict[str, Any]:
         fields, body = read_note(path)
         if fields.get("type") != "segment":
             continue
+        if fields.get("review_status") == "rejected":
+            continue
         source_stem = link_target(fields.get("source_id"))
         chapter_stem = link_target(fields.get("chapter_id"))
         source_title = source_titles.get(source_stem, source_stem)
@@ -947,27 +949,47 @@ def generate_candidates(
     }
 
 
-def snapshot_for_evidence(evidence_id: str) -> str:
+def snapshots_for_evidence(evidence_ids: list[str]) -> dict[str, str]:
+    wanted = {str(evidence_id) for evidence_id in evidence_ids if evidence_id}
+    found: dict[str, str] = {}
+    if not wanted:
+        return found
     for path in CANDIDATE_ROOT.rglob("*.json"):
         payload = _load_json(path)
-        if payload.get("evidence_id") == evidence_id:
-            return str(payload.get("snapshot_id", ""))
-    return ""
-
-
-def validate_evidence_gate(evidence_ids: list[str]) -> list[str]:
-    errors: list[str] = []
-    for evidence_id in evidence_ids:
-        snapshot_id = snapshot_for_evidence(evidence_id)
-        if not snapshot_id:
-            errors.append(f"{evidence_id}: missing candidate registry")
+        evidence_id = str(payload.get("evidence_id", ""))
+        if evidence_id not in wanted:
             continue
+        found[evidence_id] = str(payload.get("snapshot_id", ""))
+        if len(found) == len(wanted):
+            break
+    return found
+
+
+def snapshot_for_evidence(evidence_id: str) -> str:
+    return snapshots_for_evidence([evidence_id]).get(evidence_id, "")
+
+
+def validate_evidence_gate(
+    evidence_ids: list[str],
+    snapshot_map: dict[str, str] | None = None,
+) -> list[str]:
+    errors: list[str] = []
+    snapshot_map = snapshot_map or snapshots_for_evidence(evidence_ids)
+    snapshot_errors: dict[str, str] = {}
+    for snapshot_id in sorted(set(snapshot_map.values()) - {""}):
         snapshot = read_snapshot(snapshot_id)
         if not snapshot.get("complete"):
-            errors.append(f"{evidence_id}: incomplete snapshot {snapshot_id}")
+            snapshot_errors[snapshot_id] = f"incomplete snapshot {snapshot_id}"
             continue
         try:
             validate_snapshot_integrity(snapshot_id)
         except EvidenceWorkflowError as exc:
-            errors.append(f"{evidence_id}: {exc}")
+            snapshot_errors[snapshot_id] = str(exc)
+    for evidence_id in evidence_ids:
+        snapshot_id = snapshot_map.get(evidence_id, "")
+        if not snapshot_id:
+            errors.append(f"{evidence_id}: missing candidate registry")
+            continue
+        if snapshot_id in snapshot_errors:
+            errors.append(f"{evidence_id}: {snapshot_errors[snapshot_id]}")
     return errors

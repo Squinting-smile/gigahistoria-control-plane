@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from settings import (
+    CONTROL_ROOT,
+    FEISHU_MODE,
     LOCAL_CONTROL_FIELDS,
     REVIEWABLE_TYPES,
     STAGE_ALLOWED_DISPATCH_STATUSES,
@@ -84,17 +86,26 @@ def response_records(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class LarkClient:
-    def __init__(self) -> None:
+    def __init__(self, *, allow_disabled_readonly: bool = False) -> None:
+        if FEISHU_MODE == "disabled" and not allow_disabled_readonly:
+            raise LarkError("当前实例为离线试用模式，飞书审核接口未启用")
         self.executable = shutil.which("lark-cli.cmd") or shutil.which("lark-cli")
         if not self.executable:
             raise LarkError("lark-cli is not installed or is not on PATH")
         self.env = os.environ.copy()
         self.env["LARKSUITE_CLI_NO_UPDATE_NOTIFIER"] = "1"
         self.env["LARKSUITE_CLI_NO_SKILLS_NOTIFIER"] = "1"
+        self.readonly_only = allow_disabled_readonly
 
     def run(self, args: list[str]) -> dict[str, Any]:
         command = next((arg for arg in args if arg.startswith("+")), "")
-        read_only = command in {"+field-list", "+record-get", "+record-list"}
+        read_commands = {
+            "+url-resolve", "+table-list", "+field-list", "+record-get",
+            "+record-list", "+search-user",
+        }
+        if getattr(self, "readonly_only", False) and command not in read_commands:
+            raise LarkError("离线配置连接只允许读取飞书结构")
+        read_only = command in read_commands
         attempts = 3 if read_only else 1
         process: subprocess.CompletedProcess[str] | None = None
         for attempt in range(attempts):
@@ -141,7 +152,8 @@ class LarkClient:
         return result
 
     def json_file_args(self, payload: object) -> tuple[list[str], Path]:
-        scripts_dir = VAULT_ROOT / "91_scripts"
+        scripts_dir = CONTROL_ROOT / "tmp"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
         handle = tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", suffix=".json", prefix="_lark_",
             dir=scripts_dir, delete=False,
@@ -149,8 +161,7 @@ class LarkClient:
         with handle:
             json.dump(payload, handle, ensure_ascii=False)
         path = Path(handle.name)
-        relative = path.relative_to(VAULT_ROOT).as_posix()
-        return ["--json", f"@{relative}"], path
+        return ["--json", f"@{path.resolve()}"], path
 
     def fields(self, spec: TableSpec) -> dict[str, LiveField]:
         result = self.run([

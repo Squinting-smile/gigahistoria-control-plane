@@ -34,9 +34,21 @@ from vault_io import atomic_write_json, workflow_lock
 
 
 INBOX_PATH = CONTROL_ROOT / "remote_agent_inbox.json"
-ALLOWED_REVIEW_ACTIONS = {"dispatch", "refresh", "apply", "finalize", "cancel", "archive"}
+ALLOWED_REVIEW_ACTIONS = {
+    "dispatch",
+    "refresh",
+    "apply",
+    "finalize",
+    "cancel",
+    "archive",
+}
 ALLOWED_EVIDENCE_ACTIONS = {
-    "corpus-prepare", "index", "candidates", "assessment", "package", "hash-migrate"
+    "corpus-prepare",
+    "index",
+    "candidates",
+    "assessment",
+    "package",
+    "hash-migrate",
 }
 ALLOWED_MAINTENANCE_ACTIONS = {"publish", "rollback", "compact"}
 
@@ -55,10 +67,13 @@ class AgentConfig:
     @classmethod
     def from_env(cls) -> "AgentConfig":
         config = cls(
-            control_plane_url=os.environ.get("GIGAHISTORIA_CONTROL_PLANE_URL", "").rstrip("/"),
+            control_plane_url=os.environ.get(
+                "GIGAHISTORIA_CONTROL_PLANE_URL", ""
+            ).rstrip("/"),
             agent_id=os.environ.get("GIGAHISTORIA_AGENT_ID", "").strip(),
             agent_secret=os.environ.get("GIGAHISTORIA_AGENT_SECRET", ""),
-            allow_http=os.environ.get("GIGAHISTORIA_AGENT_ALLOW_HTTP", "").lower() in {"1", "true", "yes"},
+            allow_http=os.environ.get("GIGAHISTORIA_AGENT_ALLOW_HTTP", "").lower()
+            in {"1", "true", "yes"},
         )
         config.validate()
         return config
@@ -66,23 +81,41 @@ class AgentConfig:
     def validate(self) -> None:
         parsed = urlparse(self.control_plane_url)
         if parsed.scheme not in ({"https", "http"} if self.allow_http else {"https"}):
-            raise AgentError("Control plane must use HTTPS; HTTP is only allowed for explicit local testing")
-        if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise AgentError(
+                "Control plane must use HTTPS; HTTP is only allowed for explicit local testing"
+            )
+        if (
+            not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
             raise AgentError("Invalid control-plane URL")
         if not self.agent_id or len(self.agent_secret) < 32:
-            raise AgentError("Agent ID and a secret of at least 32 characters are required")
+            raise AgentError(
+                "Agent ID and a secret of at least 32 characters are required"
+            )
 
 
 def canonical_json(value: Any) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
 
 
-def signed_headers(config: AgentConfig, method: str, path: str, body: bytes) -> dict[str, str]:
+def signed_headers(
+    config: AgentConfig, method: str, path: str, body: bytes
+) -> dict[str, str]:
     timestamp = str(int(time.time()))
     nonce = secrets.token_urlsafe(24)
     body_hash = hashlib.sha256(body).hexdigest()
-    canonical = "\n".join((timestamp, nonce, method.upper(), path, body_hash)).encode("utf-8")
-    signature = hmac.new(config.agent_secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+    canonical = "\n".join((timestamp, nonce, method.upper(), path, body_hash)).encode(
+        "utf-8"
+    )
+    signature = hmac.new(
+        config.agent_secret.encode("utf-8"), canonical, hashlib.sha256
+    ).hexdigest()
     return {
         "Content-Type": "application/json",
         "X-Agent-Id": config.agent_id,
@@ -97,7 +130,9 @@ class ControlPlaneClient:
         self.config = config
         self.timeout = timeout
 
-    def request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> Any:
+    def request(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> Any:
         body = canonical_json(payload) if payload is not None else b""
         request = Request(
             self.config.control_plane_url + path,
@@ -110,7 +145,9 @@ class ControlPlaneClient:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
-            raise AgentError(f"Control plane returned HTTP {exc.code}: {detail}") from exc
+            raise AgentError(
+                f"Control plane returned HTTP {exc.code}: {detail}"
+            ) from exc
         except URLError as exc:
             raise AgentError(f"Cannot reach control plane: {exc.reason}") from exc
 
@@ -118,16 +155,25 @@ class ControlPlaneClient:
         return self.request("GET", "/api/agent/jobs/pending")
 
     def lease(self, job_id: str, local_approved: bool) -> dict[str, Any]:
-        return self.request("POST", f"/api/agent/jobs/{job_id}/lease", {"local_approved": local_approved})
-
-    def result(self, job_id: str, succeeded: bool, result: dict[str, Any], error: str = "") -> dict[str, Any]:
         return self.request(
-            "POST", f"/api/agent/jobs/{job_id}/result",
+            "POST",
+            f"/api/agent/jobs/{job_id}/lease",
+            {"local_approved": local_approved},
+        )
+
+    def result(
+        self, job_id: str, succeeded: bool, result: dict[str, Any], error: str = ""
+    ) -> dict[str, Any]:
+        return self.request(
+            "POST",
+            f"/api/agent/jobs/{job_id}/result",
             {"succeeded": succeeded, "result": result, "error": error},
         )
 
     def reject(self, job_id: str, reason: str) -> dict[str, Any]:
-        return self.request("POST", f"/api/agent/jobs/{job_id}/reject", {"reason": reason})
+        return self.request(
+            "POST", f"/api/agent/jobs/{job_id}/reject", {"reason": reason}
+        )
 
 
 def _inbox() -> dict[str, Any]:
@@ -155,8 +201,14 @@ def sync_pending(client: ControlPlaneClient) -> list[dict[str, Any]]:
         local_fields = {
             key: saved[key]
             for key in (
-                "local_decision", "local_decided_at", "execution_state", "execution_started_at",
-                "execution_finished_at", "execution_succeeded", "execution_result", "execution_error",
+                "local_decision",
+                "local_decided_at",
+                "execution_state",
+                "execution_started_at",
+                "execution_finished_at",
+                "execution_succeeded",
+                "execution_result",
+                "execution_error",
             )
             if key in saved
         }
@@ -189,7 +241,9 @@ def _update_local_job(job_id: str, **values: Any) -> dict[str, Any]:
     return job
 
 
-def resolve_uncertain(job_id: str, succeeded: bool, result: dict[str, Any], error: str) -> dict[str, Any]:
+def resolve_uncertain(
+    job_id: str, succeeded: bool, result: dict[str, Any], error: str
+) -> dict[str, Any]:
     inbox = _inbox()
     job = inbox["jobs"].get(job_id)
     if not job or job.get("execution_state") != "running":
@@ -205,13 +259,17 @@ def resolve_uncertain(job_id: str, succeeded: bool, result: dict[str, Any], erro
     return job
 
 
-def _check_keys(payload: dict[str, Any], allowed: set[str], required: set[str] = frozenset()) -> None:
+def _check_keys(
+    payload: dict[str, Any], allowed: set[str], required: set[str] = frozenset()
+) -> None:
     if not isinstance(payload, dict):
         raise AgentError("Job payload must be an object")
     unknown = set(payload) - allowed
     missing = required - set(payload)
     if unknown or missing:
-        raise AgentError(f"Invalid payload keys; unknown={sorted(unknown)}, missing={sorted(missing)}")
+        raise AgentError(
+            f"Invalid payload keys; unknown={sorted(unknown)}, missing={sorted(missing)}"
+        )
 
 
 def _text(payload: dict[str, Any], name: str, maximum: int = 200) -> str:
@@ -235,11 +293,17 @@ def _boolean(payload: dict[str, Any], name: str, default: bool = False) -> bool:
     return value
 
 
-def _optional_int(payload: dict[str, Any], name: str, minimum: int = 1, maximum: int = 100_000) -> int | None:
+def _optional_int(
+    payload: dict[str, Any], name: str, minimum: int = 1, maximum: int = 100_000
+) -> int | None:
     value = payload.get(name)
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or not minimum <= value <= maximum
+    ):
         raise AgentError(f"Invalid integer field: {name}")
     return value
 
@@ -254,12 +318,37 @@ def execute_allowlisted(operation: str, payload: dict[str, Any]) -> dict[str, An
     if operation in {"generation.preview", "generation.execute"}:
         _check_keys(payload, {"kind", "source", "chapter", "limit"}, {"kind"})
         kind = _text(payload, "kind", 30)
-        if kind not in {"bootstrap", "traceability", "semantic"}:
+        if kind not in {
+            "bootstrap",
+            "traceability",
+            "semantic",
+            "corpus-split",
+            "element-bind",
+            "relation",
+            "relation-reset",
+        }:
             raise AgentError("Invalid generation kind")
-        args = (kind, _text(payload, "source"), _text(payload, "chapter"), _optional_int(payload, "limit"))
-        return preview_generation(*args) if operation.endswith("preview") else execute_generation(*args)
+        args = (
+            kind,
+            _text(payload, "source"),
+            _text(payload, "chapter"),
+            _optional_int(payload, "limit"),
+        )
+        return (
+            preview_generation(*args)
+            if operation.endswith("preview")
+            else execute_generation(*args)
+        )
     if operation in {"review.plan.preview", "review.plan.execute"}:
-        allowed = {"stage", "source", "chapter", "batch_size", "statuses", "limit", "dependencies"}
+        allowed = {
+            "stage",
+            "source",
+            "chapter",
+            "batch_size",
+            "statuses",
+            "limit",
+            "dependencies",
+        }
         _check_keys(payload, allowed, {"stage"})
         normalized = dict(payload)
         for field in ("stage", "source", "chapter"):
@@ -269,32 +358,55 @@ def execute_allowlisted(operation: str, payload: dict[str, Any]) -> dict[str, An
         _optional_int(payload, "limit")
         if "statuses" in payload and (
             not isinstance(payload["statuses"], list)
-            or any(not isinstance(value, str) or len(value) > 50 for value in payload["statuses"])
+            or any(
+                not isinstance(value, str) or len(value) > 50
+                for value in payload["statuses"]
+            )
         ):
             raise AgentError("Invalid statuses")
         if "dependencies" in payload and (
             not isinstance(payload["dependencies"], list)
-            or any(not isinstance(value, str) or len(value) > 120 for value in payload["dependencies"])
+            or any(
+                not isinstance(value, str) or len(value) > 120
+                for value in payload["dependencies"]
+            )
         ):
             raise AgentError("Invalid dependencies")
-        return preview_review_plan(normalized) if operation.endswith("preview") else execute_review_plan(normalized)
+        return (
+            preview_review_plan(normalized)
+            if operation.endswith("preview")
+            else execute_review_plan(normalized)
+        )
     if operation in {"review.action.preview", "review.action.execute"}:
-        _check_keys(payload, {"plan_id", "action", "batches", "reviewer_id"}, {"plan_id", "action"})
+        _check_keys(
+            payload,
+            {"plan_id", "action", "batches", "reviewer_id"},
+            {"plan_id", "action"},
+        )
         action = _text(payload, "action", 30)
         if action not in ALLOWED_REVIEW_ACTIONS:
             raise AgentError("Invalid review action")
         args = (
-            _identifier(payload, "plan_id"), action, _text(payload, "batches", 100), _text(payload, "reviewer_id", 100)
+            _identifier(payload, "plan_id"),
+            action,
+            _text(payload, "batches", 100),
+            _text(payload, "reviewer_id", 100),
         )
         if args[2] and not re.fullmatch(r"[0-9, -]+", args[2]):
             raise AgentError("Invalid batch selector")
         if args[3] and not re.fullmatch(r"ou_[A-Za-z0-9_-]+", args[3]):
             raise AgentError("Invalid reviewer ID")
-        return review_action_preview(*args) if operation.endswith("preview") else execute_review_action(*args)
+        return (
+            review_action_preview(*args)
+            if operation.endswith("preview")
+            else execute_review_action(*args)
+        )
     if operation in {"evidence.preview", "evidence.execute"}:
         _check_keys(payload, {"action", "parameters"}, {"action", "parameters"})
         action = _text(payload, "action", 40)
-        if action not in ALLOWED_EVIDENCE_ACTIONS or not isinstance(payload["parameters"], dict):
+        if action not in ALLOWED_EVIDENCE_ACTIONS or not isinstance(
+            payload["parameters"], dict
+        ):
             raise AgentError("Invalid Evidence operation")
         parameters = payload["parameters"]
         evidence_keys = {
@@ -313,22 +425,37 @@ def execute_allowlisted(operation: str, payload: dict[str, Any]) -> dict[str, An
             _boolean(parameters, "allow_partial")
         if action == "candidates":
             threshold = parameters.get("threshold", 0.18)
-            if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not 0 <= threshold <= 1:
+            if (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float))
+                or not 0 <= threshold <= 1
+            ):
                 raise AgentError("Invalid Evidence threshold")
             _optional_int(parameters, "top_k", 1, 100)
-        function: Callable = preview_evidence_action if operation.endswith("preview") else execute_evidence_action
+        function: Callable = (
+            preview_evidence_action
+            if operation.endswith("preview")
+            else execute_evidence_action
+        )
         return function(action, parameters)
     if operation in {"maintenance.preview", "maintenance.execute"}:
         _check_keys(payload, {"action", "parameters"}, {"action", "parameters"})
         action = _text(payload, "action", 40)
-        if action not in ALLOWED_MAINTENANCE_ACTIONS or not isinstance(payload["parameters"], dict):
+        if action not in ALLOWED_MAINTENANCE_ACTIONS or not isinstance(
+            payload["parameters"], dict
+        ):
             raise AgentError("Invalid maintenance operation")
         parameters = payload["parameters"]
         maintenance_keys = {
             "publish": ({"source", "chapter"}, set()),
             "rollback": ({"event_id"}, {"event_id"}),
             "compact": (
-                {"keep_completed_batches", "completed_retention_days", "model_run_retention_days"}, set()
+                {
+                    "keep_completed_batches",
+                    "completed_retention_days",
+                    "model_run_retention_days",
+                },
+                set(),
             ),
         }
         _check_keys(parameters, *maintenance_keys[action])
@@ -341,7 +468,11 @@ def execute_allowlisted(operation: str, payload: dict[str, Any]) -> dict[str, An
             _optional_int(parameters, "keep_completed_batches", 0, 100)
             _optional_int(parameters, "completed_retention_days", 1, 3650)
             _optional_int(parameters, "model_run_retention_days", 1, 3650)
-        function = maintenance_preview if operation.endswith("preview") else execute_maintenance
+        function = (
+            maintenance_preview
+            if operation.endswith("preview")
+            else execute_maintenance
+        )
         return function(action, parameters)
     raise AgentError(f"Operation is not supported by this agent: {operation}")
 
@@ -349,7 +480,12 @@ def execute_allowlisted(operation: str, payload: dict[str, Any]) -> dict[str, An
 def run_once(client: ControlPlaneClient) -> dict[str, Any]:
     jobs = sync_pending(client)
     report_pending = next(
-        (job for job in jobs if job.get("state") == "leased" and job.get("execution_state") == "result_pending"),
+        (
+            job
+            for job in jobs
+            if job.get("state") == "leased"
+            and job.get("execution_state") == "result_pending"
+        ),
         None,
     )
     if report_pending:
@@ -362,16 +498,24 @@ def run_once(client: ControlPlaneClient) -> dict[str, Any]:
         _update_local_job(report_pending["job_id"], execution_state="reported")
         return {"state": "reported", "job_id": report_pending["job_id"]}
     uncertain = next(
-        (job for job in jobs if job.get("state") == "leased" and job.get("execution_state") == "running"),
+        (
+            job
+            for job in jobs
+            if job.get("state") == "leased" and job.get("execution_state") == "running"
+        ),
         None,
     )
     if uncertain:
         return {"state": "blocked_uncertain", "job_id": uncertain["job_id"]}
     selected = next(
         (
-            job for job in jobs
+            job
+            for job in jobs
             if job.get("state") == "approved"
-            and (not job.get("requires_local_approval") or job.get("local_decision") == "approved")
+            and (
+                not job.get("requires_local_approval")
+                or job.get("local_decision") == "approved"
+            )
         ),
         None,
     )
@@ -380,7 +524,8 @@ def run_once(client: ControlPlaneClient) -> dict[str, Any]:
     local_approved = selected.get("local_decision") == "approved"
     leased = client.lease(selected["job_id"], local_approved)
     _update_local_job(
-        leased["job_id"], execution_state="running",
+        leased["job_id"],
+        execution_state="running",
         execution_started_at=time.strftime("%Y-%m-%d %H:%M:%S"),
     )
     try:
@@ -393,16 +538,25 @@ def run_once(client: ControlPlaneClient) -> dict[str, Any]:
         succeeded = False
         error = str(exc)
     _update_local_job(
-        leased["job_id"], execution_state="result_pending",
+        leased["job_id"],
+        execution_state="result_pending",
         execution_finished_at=time.strftime("%Y-%m-%d %H:%M:%S"),
-        execution_succeeded=succeeded, execution_result=result, execution_error=error,
+        execution_succeeded=succeeded,
+        execution_result=result,
+        execution_error=error,
     )
     try:
         client.result(leased["job_id"], succeeded, result, error)
     except AgentError as exc:
-        return {"state": "report_pending", "job_id": leased["job_id"], "error": str(exc)}
+        return {
+            "state": "report_pending",
+            "job_id": leased["job_id"],
+            "error": str(exc),
+        }
     _update_local_job(leased["job_id"], execution_state="reported")
     return {
-        "state": "succeeded" if succeeded else "failed", "job_id": leased["job_id"],
-        "result": result, "error": error,
+        "state": "succeeded" if succeeded else "failed",
+        "job_id": leased["job_id"],
+        "result": result,
+        "error": error,
     }

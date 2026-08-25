@@ -4,6 +4,7 @@ from pathlib import Path
 
 from generate_traceability import (
     SourceRecord,
+    base_confidence,
     build_source_file_frontmatter,
     detect_chapters,
     safe_id_part,
@@ -13,6 +14,9 @@ from generate_traceability import (
 
 
 class TraceabilityTests(unittest.TestCase):
+    def test_base_confidence_accepts_source_title_for_evidence_preparation(self):
+        self.assertEqual(base_confidence("史记"), "A")
+
     def test_chapter_and_segment_splitters_remove_transport_metadata(self):
         raw = """#+TITLE: 史記
 1.1《五帝本紀》

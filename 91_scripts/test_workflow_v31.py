@@ -9,8 +9,8 @@ import evidence_workflow
 import generate_trial_html_report
 import package_workflow
 import review_workflow
-import sync_feishu
 import validate_assets
+import sync_feishu
 from assessment_workflow import generate_assessments
 from evidence_workflow import (
     EvidenceWorkflowError,
@@ -34,6 +34,70 @@ from settings import EXPECTED_FIELD_COUNTS, LOCAL_DATA_FIELDS
 
 
 class WorkflowV31Tests(unittest.TestCase):
+    def test_local_evidence_validation_batches_registry_and_snapshot_checks(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for number in range(3):
+                write_note(
+                    root / "08_evidence" / f"ev_{number}.md",
+                    {"type": "evidence", "evidence_id": f"EV_{number}"},
+                    "evidence",
+                )
+            snapshot_map = {f"EV_{number}": "ECS_SHARED" for number in range(3)}
+            with (
+                patch.object(validate_assets, "VAULT_ROOT", root),
+                patch.object(
+                    evidence_workflow,
+                    "snapshots_for_evidence",
+                    return_value=snapshot_map,
+                ) as snapshots,
+                patch.object(
+                    evidence_workflow,
+                    "validate_evidence_gate",
+                    return_value=[],
+                ) as validate,
+            ):
+                errors = validate_assets.evidence_gate_errors_by_id()
+            self.assertEqual(set(errors), set(snapshot_map))
+            snapshots.assert_called_once_with(list(snapshot_map))
+            validate.assert_called_once_with(list(snapshot_map), snapshot_map)
+
+    def test_evidence_gate_validates_shared_snapshot_once(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            candidate_root = Path(temp_dir)
+            for number in range(3):
+                (candidate_root / f"candidate_{number}.json").write_text(
+                    json.dumps(
+                        {
+                            "evidence_id": f"ev_{number}",
+                            "snapshot_id": "ECS_SHARED",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            validated: list[str] = []
+            with (
+                patch.object(evidence_workflow, "CANDIDATE_ROOT", candidate_root),
+                patch.object(
+                    evidence_workflow,
+                    "read_snapshot",
+                    lambda _snapshot_id: {"complete": True},
+                ),
+                patch.object(
+                    evidence_workflow,
+                    "validate_snapshot_integrity",
+                    lambda snapshot_id: validated.append(snapshot_id),
+                ),
+            ):
+                evidence_ids = ["ev_0", "ev_1", "ev_2"]
+                snapshot_map = evidence_workflow.snapshots_for_evidence(evidence_ids)
+                errors = evidence_workflow.validate_evidence_gate(
+                    evidence_ids,
+                    snapshot_map,
+                )
+            self.assertEqual(errors, [])
+            self.assertEqual(validated, ["ECS_SHARED"])
+
     def test_old_snapshot_cannot_generate_evidence_candidates(self):
         with patch.object(
             evidence_workflow,
@@ -230,12 +294,24 @@ class WorkflowV31Tests(unittest.TestCase):
     def test_b5_uses_an_independent_stage_status(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
+            write_note(
+                root / "05_corpus_segment" / "cseg_1.md",
+                {
+                    "type": "corpus_segment",
+                    "corpus_segment_id": "cseg_1",
+                    "segment_id": "[[seg_1]]",
+                    "review_status": "approved",
+                },
+                "项羽",
+            )
             element_path = root / "06_element" / "element.md"
             write_note(
                 element_path,
                 {
                     "type": "element",
                     "element_id": "ele_1",
+                    "segment_id": "[[seg_1]]",
+                    "corpus_segment_id": "[[cseg_1]]",
                     "review_status": "approved",
                     "content_version": "1",
                 },

@@ -50,6 +50,8 @@ def _target_records(snapshot: dict[str, Any], scope: dict[str, Any]) -> list[Cor
             continue
         path = VAULT_ROOT / row["path"]
         fields, body = read_note(path)
+        if fields.get("review_status") == "rejected":
+            continue
         result.append(
             CorpusRecord(
                 path,

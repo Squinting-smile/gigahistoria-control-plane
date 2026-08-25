@@ -237,7 +237,7 @@ def render(run_id: str, output: Path) -> None:
 <div class="metric"><b>62 × 3</b><span>三轮测试全部通过</span></div>
 </section>
 <div class="notice"><strong>试运行声明：</strong>所有人工字段由脚本填写“待定（全链试运行占位，非人工审定）”。
-远端 reviewer 使用 xyber 的 open_id 仅用于验证分派链路，不代表 xyber 完成了真实学术审核。</div>
+远端 reviewer 使用当次测试目录中选定人员的 open_id，仅用于验证分派链路，不代表该人员完成了真实学术审核。</div>
 
 <h2>1. 结论</h2>
 <div class="two"><div class="plain"><h3>已闭环</h3><ul>

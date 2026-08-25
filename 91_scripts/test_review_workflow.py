@@ -9,6 +9,7 @@ import sync_feishu
 from review_workflow import (
     _queue_id,
     _apply_b11_decision,
+    archive_review_plan,
     apply_review_decisions,
     compact_review_queue,
     create_b11_review_plan,
@@ -17,7 +18,7 @@ from review_workflow import (
     refresh_reviews,
 )
 from sync_feishu import LiveField
-from vault_io import content_hash, read_note, write_note
+from vault_io import content_hash, read_note, snapshot_files, write_note
 
 
 class FakeClient:
@@ -86,7 +87,542 @@ class FakeClient:
         return {"ok": True, "record_ids": record_ids}
 
 
+class StageStructureTests(unittest.TestCase):
+    def test_b3_uses_segment_and_b5_requires_approved_corpus_binding(self):
+        index = {
+            "rejected_segments": set(),
+            "approved_segments": {"seg_1"},
+            "invalid_corpus_from_segment": set(),
+            "invalid_corpus": set(),
+            "approved_corpus": {"cseg_1"},
+            "invalid_elements_b3": set(),
+            "invalid_elements_b5": set(),
+            "approved_elements_b5": set(),
+            "invalid_entities": set(),
+            "approved_entities": set(),
+        }
+        draft = {
+            "type": "element",
+            "segment_id": "[[seg_1]]",
+            "corpus_segment_id": "",
+            "review_status": "approved",
+        }
+        self.assertTrue(
+            review_workflow._eligible_stage_object(
+                "B3_element_draft", draft, index
+            )
+        )
+        self.assertFalse(
+            review_workflow._eligible_stage_object(
+                "B5_element_bind", draft, index
+            )
+        )
+        draft["corpus_segment_id"] = "[[cseg_1]]"
+        self.assertTrue(
+            review_workflow._eligible_stage_object(
+                "B5_element_bind", draft, index
+            )
+        )
+
+    def test_b7_requires_two_approved_entities_and_approved_b5_source_element(self):
+        index = {
+            "approved_entities": {"ent_a", "ent_b"},
+            "approved_elements_b5": {"el_action"},
+            "element_chapters": {"el_action": "ch_1"},
+            "entity_chapters": {"ent_a": {"ch_1"}, "ent_b": {"ch_1"}},
+        }
+        relation = {
+            "from_entity_id": "[[ent_a]]",
+            "to_entity_id": "[[ent_b]]",
+            "source_element_id": "[[el_action]]",
+            "action_predicate": "擊",
+            "relation_type": "antagonism",
+        }
+        self.assertTrue(review_workflow._eligible_stage_object("B7_relation", relation, index))
+        relation["source_element_id"] = ""
+        self.assertFalse(review_workflow._eligible_stage_object("B7_relation", relation, index))
+        relation["source_element_id"] = "[[el_action]]"
+        relation["to_entity_id"] = "[[ent_unapproved]]"
+        self.assertFalse(review_workflow._eligible_stage_object("B7_relation", relation, index))
+
+    def test_b7_rejects_cross_chapter_entity_endpoint(self):
+        index = {
+            "approved_entities": {"ent_a", "ent_b"},
+            "approved_elements_b5": {"el_action"},
+            "element_chapters": {"el_action": "ch_1"},
+            "entity_chapters": {"ent_a": {"ch_1"}, "ent_b": {"ch_2"}},
+        }
+        relation = {
+            "from_entity_id": "[[ent_a]]", "to_entity_id": "[[ent_b]]",
+            "source_element_id": "[[el_action]]", "action_predicate": "擊",
+            "relation_type": "antagonism",
+        }
+        self.assertFalse(review_workflow._eligible_stage_object("B7_relation", relation, index))
+
 class ReviewWorkflowTests(unittest.TestCase):
+    def test_archive_requires_local_apply_or_explicit_cancel(self):
+        with patch.object(review_workflow, "read_plan", return_value={"state": "review_completed"}):
+            with self.assertRaisesRegex(
+                review_workflow.ReviewWorkflowError,
+                "apply pulled review decisions first",
+            ):
+                archive_review_plan("RP_WAITING", dry_run=True)
+
+        for state in ("applied", "cancelled"):
+            with self.subTest(state=state), patch.object(
+                review_workflow, "read_plan", return_value={"state": state}
+            ):
+                self.assertEqual(
+                    archive_review_plan(f"RP_{state}", dry_run=True),
+                    {"archived_plans": 1},
+                )
+
+    def test_downstream_plan_excludes_objects_with_rejected_upstream_segment(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            for segment_id, status in (("SEG_BAD", "rejected"), ("SEG_OK", "approved")):
+                write_note(
+                    root / "04_segment" / f"{segment_id}.md",
+                    {
+                        "type": "segment",
+                        "segment_id": segment_id,
+                        "review_status": status,
+                    },
+                    segment_id,
+                )
+            for corpus_id, segment_id in (("COR_BAD", "SEG_BAD"), ("COR_OK", "SEG_OK")):
+                write_note(
+                    root / "05_corpus_segment" / f"{corpus_id}.md",
+                    {
+                        "type": "corpus_segment",
+                        "corpus_segment_id": corpus_id,
+                        "segment_id": f"[[{segment_id}]]",
+                        "review_status": "draft_ai",
+                    },
+                    corpus_id,
+                )
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "ensure_layout", lambda: []),
+                patch.object(
+                    review_workflow,
+                    "source_context",
+                    lambda path, fields: ("", "", "", "", ""),
+                ),
+            ):
+                plan = review_workflow.create_review_plan(
+                    "B4_corpus_segment",
+                    persist=False,
+                )
+            selected = [
+                row["object_id"]
+                for batch in plan["batches"]
+                for row in batch["objects"]
+            ]
+            self.assertEqual(selected, ["COR_OK"])
+
+    def test_stage_gate_validation_invalidates_changed_scope_and_downstream(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            control = root / ".gigahistoria"
+            object_path = root / "04_segment" / "src_test" / "chapter_test" / "seg.md"
+            write_note(
+                object_path,
+                {
+                    "type": "segment",
+                    "segment_id": "SEG_TEST",
+                    "source_id": "SRC_TEST",
+                    "chapter_id": "CH_TEST",
+                    "review_status": "approved",
+                },
+                "original",
+            )
+            context = lambda path, fields: (
+                str(fields.get("source_id", "")),
+                str(fields.get("source_id", "")),
+                str(fields.get("chapter_id", "")),
+                str(fields.get("chapter_id", "")),
+                "",
+            )
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "CONTROL_ROOT", control),
+                patch.object(review_workflow, "source_context", context),
+            ):
+                objects = review_workflow._completed_scope_object_rows(
+                    "B2_segment", "CH_TEST", "SRC_TEST", "CH_TEST"
+                )
+                snapshot_hash = review_workflow.sha256_text(
+                    json.dumps(objects, ensure_ascii=False, sort_keys=True)
+                )
+                review_workflow._write_stage_gate(
+                    {
+                        "stage": "B2_segment",
+                        "chapter_id": "CH_TEST",
+                        "source": "SRC_TEST",
+                        "chapter": "CH_TEST",
+                        "state": "completed",
+                        "objects": objects,
+                        "snapshot_hash": snapshot_hash,
+                    }
+                )
+                review_workflow._write_stage_gate(
+                    {
+                        "stage": "B3_element_draft",
+                        "chapter_id": "CH_TEST",
+                        "state": "completed",
+                        "objects": [],
+                        "snapshot_hash": "downstream",
+                    }
+                )
+                fields, _ = read_note(object_path)
+                write_note(object_path, fields, "changed")
+                preview_gate = review_workflow.validate_stage_gate(
+                    "CH_TEST", "B2_segment", persist=False
+                )
+                stored_before = review_workflow.read_stage_gate(
+                    "CH_TEST", "B2_segment"
+                )
+                gate = review_workflow.validate_stage_gate(
+                    "CH_TEST", "B2_segment"
+                )
+                downstream = review_workflow.read_stage_gate(
+                    "CH_TEST", "B3_element_draft"
+                )
+            self.assertEqual(preview_gate["state"], "invalidated")
+            self.assertEqual(stored_before["state"], "completed")
+            self.assertEqual(gate["state"], "invalidated")
+            self.assertEqual(downstream["state"], "invalidated")
+            self.assertTrue(str(gate["invalidated_by_event_id"]).startswith("STALE_"))
+
+    def test_rollback_invalidates_current_and_downstream_stage_gates(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            control = root / ".gigahistoria"
+            object_path = root / "04_segment" / "seg_test.md"
+            write_note(
+                object_path,
+                {"type": "segment", "segment_id": "SEG_TEST"},
+                "before",
+            )
+            snapshot_path = control / "transactions" / "REV_TEST.json"
+            snapshot_files(root, [object_path], snapshot_path)
+            history_path = control / "review_history" / "segment" / "SEG_TEST.ndjson"
+            history_path.parent.mkdir(parents=True)
+            history_path.write_text(
+                json.dumps(
+                    {
+                        "review_event_id": "REV_TEST",
+                        "pipeline_stage": "B2_segment",
+                        "chapter_id": "CH_TEST",
+                        "source_path": "",
+                        "transaction_snapshot": snapshot_path.relative_to(root).as_posix(),
+                    }
+                ) + "\n",
+                encoding="utf-8",
+            )
+            for stage in ("B1_chapter", "B2_segment", "B3_element_draft"):
+                path = control / "stage_states" / "CH_TEST" / f"{stage}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    json.dumps(
+                        {
+                            "stage": stage,
+                            "chapter_id": "CH_TEST",
+                            "state": "completed",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "CONTROL_ROOT", control),
+            ):
+                result = review_workflow.rollback_review_event(
+                    "REV_TEST",
+                    confirm=True,
+                )
+                b1 = review_workflow.read_stage_gate("CH_TEST", "B1_chapter")
+                b2 = review_workflow.read_stage_gate("CH_TEST", "B2_segment")
+                b3 = review_workflow.read_stage_gate("CH_TEST", "B3_element_draft")
+            self.assertEqual(result["invalidated_gates"], 2)
+            self.assertEqual(b1["state"], "completed")
+            self.assertEqual(b2["state"], "invalidated")
+            self.assertEqual(b3["state"], "invalidated")
+            self.assertEqual(b2["invalidated_by_event_id"], "REV_TEST")
+
+    def test_revision_requires_a_real_business_content_change(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            object_path = root / "04_segment" / "seg_test.md"
+            queue_path = (
+                root / "13_review" / "review_queue" / "B2_segment"
+                / "RB_TEST" / "RQ_TEST.md"
+            )
+            write_note(
+                object_path,
+                {
+                    "type": "segment",
+                    "segment_id": "SEG_TEST",
+                    "normalized_text": "原内容",
+                    "review_status": "needs_revision",
+                    "content_version": "1",
+                },
+                "正文",
+            )
+            write_note(
+                queue_path,
+                {
+                    "type": "review_queue",
+                    "queue_id": "RQ_TEST",
+                    "source_path": object_path.relative_to(root).as_posix(),
+                    "pipeline_stage": "B2_segment",
+                    "applied_decision": "needs_revision",
+                },
+                "queue",
+            )
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "CONTROL_ROOT", root / ".gigahistoria"),
+                self.assertRaisesRegex(
+                    review_workflow.ReviewWorkflowError,
+                    "must change",
+                ),
+            ):
+                review_workflow.revise_review_queue(
+                    "RQ_TEST",
+                    "只写说明不算修订",
+                    {"normalized_text": "原内容"},
+                    "正文",
+                    True,
+                )
+
+    def test_revision_updates_business_content_and_version_atomically(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            object_path = root / "04_segment" / "seg_test.md"
+            queue_path = (
+                root / "13_review" / "review_queue" / "B2_segment"
+                / "RB_TEST" / "RQ_TEST.md"
+            )
+            write_note(
+                object_path,
+                {
+                    "type": "segment",
+                    "segment_id": "SEG_TEST",
+                    "normalized_text": "原内容",
+                    "review_status": "needs_revision",
+                    "content_version": "1",
+                },
+                "正文",
+            )
+            write_note(
+                queue_path,
+                {
+                    "type": "review_queue",
+                    "queue_id": "RQ_TEST",
+                    "source_path": object_path.relative_to(root).as_posix(),
+                    "pipeline_stage": "B2_segment",
+                    "applied_decision": "needs_revision",
+                },
+                "queue",
+            )
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "CONTROL_ROOT", root / ".gigahistoria"),
+            ):
+                result = review_workflow.revise_review_queue(
+                    "RQ_TEST",
+                    "修正段落文本",
+                    {"normalized_text": "修订内容"},
+                    "修订正文",
+                )
+            fields, body = read_note(object_path)
+            queue_fields, _ = read_note(queue_path)
+            self.assertEqual(result["changed_fields"], ["normalized_text"])
+            self.assertTrue(result["body_changed"])
+            self.assertEqual(fields["normalized_text"], "修订内容")
+            self.assertEqual(body, "修订正文")
+            self.assertEqual(fields["review_status"], "revised")
+            self.assertEqual(str(fields["content_version"]), "2")
+            self.assertEqual(queue_fields["review_sync_status"], "revised")
+            self.assertNotEqual(
+                queue_fields["revision_before_hash"],
+                queue_fields["revision_after_hash"],
+            )
+
+    def test_partial_plan_does_not_complete_full_stage_gate(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            object_root = root / "04_segment" / "src_test" / "chapter_test"
+            first_path = object_root / "seg_1.md"
+            second_path = object_root / "seg_2.md"
+            common = {
+                "type": "segment",
+                "source_id": "SRC_TEST",
+                "chapter_id": "CH_TEST",
+                "content_version": "1",
+            }
+            write_note(
+                first_path,
+                {**common, "segment_id": "SEG_1", "review_status": "approved"},
+                "first",
+            )
+            write_note(
+                second_path,
+                {**common, "segment_id": "SEG_2", "review_status": "draft_ai"},
+                "second",
+            )
+            first_fields, first_body = read_note(first_path)
+            first_digest = content_hash(
+                first_fields,
+                first_body,
+                review_workflow._stage_gate_hash_ignored("B2_segment"),
+            )
+            batch_id = "RB_PARTIAL"
+            queue_path = (
+                root / "13_review" / "review_queue" / "B2_segment"
+                / batch_id / "RQ_1.md"
+            )
+            write_note(
+                queue_path,
+                {
+                    "type": "review_queue",
+                    "object_type": "segment",
+                    "object_id": "SEG_1",
+                    "source_path": first_path.relative_to(root).as_posix(),
+                    "applied_decision": "approved",
+                    "local_apply_status": "applied",
+                    "applied_content_hash": first_digest,
+                },
+                "queue",
+            )
+            plan = {
+                "plan_id": "RP_PARTIAL",
+                "selection": {"stage": "B2_segment"},
+                "batches": [
+                    {
+                        "batch_id": batch_id,
+                        "state": "applied",
+                        "chapter_id": "CH_TEST",
+                        "objects": [
+                            {
+                                "source_name": "SRC_TEST",
+                                "chapter_title": "CH_TEST",
+                            }
+                        ],
+                    }
+                ],
+            }
+            written: list[dict] = []
+            with (
+                patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(
+                    review_workflow,
+                    "source_context",
+                    lambda path, fields: (
+                        str(fields.get("source_id", "")),
+                        str(fields.get("source_id", "")),
+                        str(fields.get("chapter_id", "")),
+                        str(fields.get("chapter_id", "")),
+                        "",
+                    ),
+                ),
+                patch.object(
+                    review_workflow,
+                    "_write_stage_gate",
+                    lambda payload: written.append(payload),
+                ),
+            ):
+                count = review_workflow._write_completed_stage_gates(plan)
+                self.assertEqual(count, 0)
+                self.assertEqual(written, [])
+
+                fields, body = read_note(second_path)
+                fields["review_status"] = "rejected"
+                write_note(second_path, fields, body)
+                second_digest = content_hash(
+                    fields,
+                    body,
+                    review_workflow._stage_gate_hash_ignored("B2_segment"),
+                )
+                write_note(
+                    root / "13_review" / "review_queue" / "B2_segment"
+                    / "RB_OTHER" / "RQ_2.md",
+                    {
+                        "type": "review_queue",
+                        "object_type": "segment",
+                        "object_id": "SEG_2",
+                        "source_path": second_path.relative_to(root).as_posix(),
+                        "applied_decision": "rejected",
+                        "local_apply_status": "applied",
+                        "applied_content_hash": second_digest,
+                    },
+                    "queue",
+                )
+                count = review_workflow._write_completed_stage_gates(plan)
+
+            self.assertEqual(count, 1)
+            self.assertEqual(len(written[0]["objects"]), 2)
+            self.assertEqual(
+                {row["decision"] for row in written[0]["objects"]},
+                {"approved", "rejected"},
+            )
+
+    def test_b4_gate_hash_ignores_b9_writeback_fields(self):
+        fields = {
+            "type": "corpus_segment",
+            "corpus_segment_id": "COR_TEST",
+            "original_text": "same text",
+            "content_version": "1",
+        }
+        before = content_hash(
+            fields,
+            "body",
+            review_workflow._stage_gate_hash_ignored("B4_corpus_segment"),
+        )
+        fields.update(
+            {
+                "active_assessment_id": "[[CON_TEST]]",
+                "final_confidence": 0.9,
+                "content_version": "2",
+            }
+        )
+        after = content_hash(
+            fields,
+            "body",
+            review_workflow._stage_gate_hash_ignored("B4_corpus_segment"),
+        )
+        self.assertEqual(before, after)
+
+    def test_stage_waiver_cannot_overwrite_a_terminal_gate(self):
+        with (
+            patch.object(
+                review_workflow,
+                "read_stage_gate",
+                return_value={"state": "not_applicable"},
+            ),
+            self.assertRaisesRegex(review_workflow.ReviewWorkflowError, "already complete"),
+        ):
+            review_workflow.waive_stage(
+                "B11_cross_chapter_merge", "CH_TEST", "重复登记"
+            )
+
+    def test_review_event_cannot_be_rolled_back_twice(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            rollback_path = root / "review_history" / "rollbacks.ndjson"
+            rollback_path.parent.mkdir(parents=True)
+            rollback_path.write_text(
+                json.dumps({"review_event_id": "REV_TEST"}) + "\n",
+                encoding="utf-8",
+            )
+            with (
+                patch.object(review_workflow, "CONTROL_ROOT", root),
+                self.assertRaisesRegex(review_workflow.ReviewWorkflowError, "already rolled back"),
+            ):
+                review_workflow.rollback_review_event("REV_TEST", dry_run=True)
+
     def test_batch_evidence_snapshot_is_extracted_from_review_objects(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -223,14 +759,37 @@ class ReviewWorkflowTests(unittest.TestCase):
                 encoding="utf-8",
             )
             plan_path = root / "RP_B11.json"
+            control = root / ".gigahistoria"
             with (
                 patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(review_workflow, "CONTROL_ROOT", control),
                 patch.object(review_workflow, "ensure_layout", lambda: []),
                 patch.object(review_workflow, "review_plan_path", lambda _plan_id: plan_path),
             ):
+                for chapter_id in ("ch_0007", "ch_0008"):
+                    review_workflow._write_stage_gate(
+                        {
+                            "stage": "B11_cross_chapter_merge",
+                            "chapter_id": chapter_id,
+                            "state": "not_applicable",
+                        }
+                    )
+                    review_workflow._write_stage_gate(
+                        {
+                            "stage": "P1_package_delivery",
+                            "chapter_id": chapter_id,
+                            "state": "completed",
+                        }
+                    )
                 plan = create_b11_review_plan(
                     candidate_file,
                     dependencies=["RB_CH0007_B10_001", "RB_CH0008_B10_001"],
+                )
+                b11_gate = review_workflow.read_stage_gate(
+                    "ch_0007", "B11_cross_chapter_merge"
+                )
+                p1_gate = review_workflow.read_stage_gate(
+                    "ch_0008", "P1_package_delivery"
                 )
             payload = plan["batches"][0]["objects"][0]["candidate_payload"]
             self.assertEqual(plan["selection"]["stage"], "B11_cross_chapter_merge")
@@ -240,6 +799,8 @@ class ReviewWorkflowTests(unittest.TestCase):
                 plan["batches"][0]["depends_on_batch_id"],
                 ["RB_CH0007_B10_001", "RB_CH0008_B10_001"],
             )
+            self.assertEqual(b11_gate["state"], "invalidated")
+            self.assertEqual(p1_gate["state"], "invalidated")
 
     def test_b11_apply_uses_redirect_note_and_rebinds_existing_fields(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -393,6 +954,7 @@ class ReviewWorkflowTests(unittest.TestCase):
             client = FakeClient()
             with (
                 patch.object(review_workflow, "VAULT_ROOT", root),
+                patch.object(sync_feishu, "VAULT_ROOT", root),
                 patch.object(review_workflow, "CONTROL_ROOT", root / ".gigahistoria"),
                 patch.object(review_workflow, "review_plan_path", lambda _plan_id: plan_path),
             ):
@@ -504,6 +1066,15 @@ class ReviewWorkflowTests(unittest.TestCase):
             self.assertEqual(batch_fields["status"], "completed")
             self.assertEqual(batch_fields["approved_count"], 1)
             self.assertEqual(batch_fields["needs_revision_count"], 0)
+            saved_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            self.assertTrue(saved_plan["last_pull_at"])
+            self.assertEqual(saved_plan["last_pull_result"]["approved"], 1)
+            self.assertEqual(saved_plan["last_pull_result"]["incomplete"], 0)
+            self.assertTrue(saved_plan["batches"][0]["last_pull_at"])
+            self.assertEqual(
+                saved_plan["batches"][0]["last_pull_result"]["remote_records"],
+                1,
+            )
 
     def test_partial_dispatch_reuses_existing_queue_records(self):
         with tempfile.TemporaryDirectory() as temp_dir:

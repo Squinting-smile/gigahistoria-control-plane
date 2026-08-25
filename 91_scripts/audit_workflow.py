@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from settings import CONTROL_ROOT, EXPECTED_FIELD_NAMES, REVIEW_TABLES, VAULT_ROOT
-from sync_feishu import LarkClient
+from review_platform import create_review_client
 from vault_io import iter_notes, read_note, sha256_file
 
 
@@ -128,7 +128,7 @@ def capture_snapshot(
     previous = _previous_snapshot(run_id, step)
     feishu: dict[str, Any] = {}
     if include_feishu:
-        client = LarkClient()
+        client = create_review_client()
         for name, spec in REVIEW_TABLES.items():
             rows = client.record_list(spec)
             feishu[name] = {

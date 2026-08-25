@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate SourceFile, Chapter, Segment, and CorpusSegment notes."""
+"""Generate the SourceFile, Chapter, and Segment traceability layers."""
 
 from __future__ import annotations
 
@@ -292,10 +292,6 @@ def filter_sources_and_chapters(
     return chapters
 
 
-def filter_target_sources_and_chapters(source: SourceRecord, chapters: list[Chapter]) -> list[Chapter]:
-    return filter_sources_and_chapters(source, chapters, "史记", "項羽本紀")
-
-
 def prepare_output(
     source_title: str | None,
     chapter_title: str | None,
@@ -343,8 +339,12 @@ def clear_generated_scope(paths: list[Path], force: bool = False) -> None:
         path.unlink(missing_ok=True)
 
 
-def base_confidence(source: SourceRecord) -> str:
-    title = str(source.fields.get("title", source.path.stem))
+def base_confidence(source: SourceRecord | str) -> str:
+    title = (
+        str(source.fields.get("title", source.path.stem))
+        if isinstance(source, SourceRecord)
+        else str(source)
+    )
     classification = source_profile(title)["classification"]
     return CLASSIFICATION_TO_CONFIDENCE.get(classification, "D")
 
@@ -441,6 +441,7 @@ def generate(
     target_chapter_title: str | None = None,
     reset: bool = False,
     force: bool = False,
+    raw_path_override: str | None = None,
 ) -> dict[str, int]:
     counts = {"source_file": 0, "chapter": 0, "segment": 0, "corpus_segment": 0, "missing_raw": 0}
     prepare_output(target_source_title, target_chapter_title, dry_run, reset, force)
@@ -449,7 +450,7 @@ def generate(
         title = str(source.fields.get("title", source.path.stem))
         if target_source_title and title != target_source_title:
             continue
-        raw_path = RAW_DIR / f"{title}.txt"
+        raw_path = VAULT_ROOT / raw_path_override if raw_path_override else RAW_DIR / f"{title}.txt"
         if not raw_path.exists():
             counts["missing_raw"] += 1
             continue
@@ -460,7 +461,10 @@ def generate(
         source_file_note = source_file_path(subdir, source_file_stem)
         page_markers = set(re.findall(r"<pb:([^>]+)>", raw_text))
         source_file_fields = build_source_file_frontmatter(
-            source, f"raw/{raw_path.name}", len(page_markers) if page_markers else "", sha256_file(raw_path)
+            source,
+            raw_path.relative_to(VAULT_ROOT).as_posix(),
+            len(page_markers) if page_markers else "",
+            sha256_file(raw_path),
         )
         generated_write_note(
             source_file_note,
@@ -513,7 +517,6 @@ def generate(
             counts["chapter"] += 1
 
             chapter_segment_sequence = 1
-            chapter_corpus_sequence = 1
             for block in split_segments(chapter.text):
                 original = text_content(block)
                 if not original:
@@ -555,41 +558,6 @@ def generate(
                 )
                 counts["segment"] += 1
 
-                for span in split_corpus_spans(normalized):
-                    corpus_stem = f"cseg_{subdir}_{chapter.number:04d}_{chapter_corpus_sequence:05d}"
-                    confidence = base_confidence(source)
-                    corpus_fields = {
-                        "type": "corpus_segment",
-                        "corpus_segment_id": corpus_stem,
-                        "segment_id": note_link(segment_stem),
-                        "source_id": note_link(source.path),
-                        "chapter_id": note_link(chapter_stem),
-                        "original_text": span.text,
-                        "base_confidence": confidence,
-                        "final_confidence": confidence,
-                        "review_status": "draft_ai",
-                        "text_hash": sha256_text(span.text),
-                        "sequence_number": chapter_corpus_sequence,
-                        "schema_version": SCHEMA_VERSION,
-                        "content_version": CONTENT_VERSION,
-                        "start_offset": span.start,
-                        "end_offset": span.end,
-                        "active_assessment_id": "",
-                        "feishu_record_id": "",
-                        "last_sync": "",
-                    }
-                    generated_write_note(
-                        chapter_record_path(
-                            "05_corpus_segment", subdir, chapter_stem,
-                            chapter_corpus_sequence, corpus_stem,
-                        ),
-                        corpus_fields,
-                        f"# CorpusSegment {corpus_stem}\n\n## Original Text\n{span.text}\n\n## Links\n- Segment: {note_link(segment_stem)}\n- Source: {note_link(source.path)}\n- Chapter: {note_link(chapter_stem)}",
-                        dry_run,
-                        force,
-                    )
-                    counts["corpus_segment"] += 1
-                    chapter_corpus_sequence += 1
                 chapter_segment_sequence += 1
     update_ingestion_notes(dry_run)
     return counts

@@ -313,12 +313,13 @@
         <a href="#obsidian">十四、Obsidian 集成</a>
         <a href="#delivery">十五、实施计划</a>
         <a href="#acceptance">十六、验收标准</a>
+        <a href="#portable-instance">十七、可分发实例</a>
       </nav>
     </aside>
 
     <main>
       <header class="hero">
-        <p class="eyebrow">Current Implementation · 2026-07-26</p>
+        <p class="eyebrow">Current Implementation · 2026-08-18</p>
         <h1>Gigahistoria 可视化操作控制台详细设计</h1>
         <p class="lead">
           将现有 Python CLI 转换为可点击、可预演、可审计的本地操作界面。
@@ -394,6 +395,14 @@
             <tr><td>系统维护者</td><td>字段合同、锁、失败恢复、compact、回滚</td><td>高风险操作必须二次确认并留审计记录</td></tr>
           </tbody>
         </table>
+        <h3>2.4 权威下一步指引</h3>
+        <p>每个页面顶部固定显示“当前指引”，由后端 <code>GET /api/workflow-guidance</code> 根据本地权威状态计算。输入包括导入批次、对象数量、StageGate、ReviewPlan、需修订队列、EvidenceScope 和后台作业；前端不复制状态机。</p>
+        <ul>
+          <li>优先级依次为：运行中作业、最近失败作业、需修订对象、导入与基础层、当前未闭环审核计划、阶段生成动作、下一审核计划、发布。</li>
+          <li>推荐按钮只导航到目标菜单，并预选 <code>stage</code>、<code>plan_id</code>、<code>scope_id</code> 或锚点；所有写操作仍需预演与确认。</li>
+          <li>审核计划严格遵循 plan、dispatch、refresh、apply、archive。<code>review_completed</code> 不允许归档，避免人工决定尚未写入本地便丢失处理入口。</li>
+          <li>流程总览显示导入、基础层、B1-B11 与 P1 共 14 个节点；后台作业完成后展示结果回执及重新计算后的下一动作。</li>
+        </ul>
       </section>
 
       <section id="architecture">
@@ -458,11 +467,14 @@ Local API (FastAPI, 127.0.0.1 only)
           <thead><tr><th>导航</th><th>核心内容</th><th>主要动作</th></tr></thead>
           <tbody>
             <tr><td>总览</td><td>当前范围、B1-B11、对象数量、阻塞、最近任务</td><td>进入下一可执行阶段</td></tr>
-            <tr><td>数据生成</td><td>基础层、语义层、影响预览、差异</td><td>预演、生成、验证</td></tr>
+            <tr><td>史籍拆解</td><td>候选语料、书目配置、导入批次、批次原文快照与基础层</td><td>配置书目、确认批次、预演拆解</td></tr>
+            <tr><td>系统设置 / 模型配置</td><td>统一维护模型 API 连接、密钥来源和连接测试</td><td>新增、更新、测试和删除未绑定连接</td></tr>
+            <tr><td>Element</td><td>选择双模型角色、B3 语义抽取与运行记录</td><td>保存绑定、预演并执行抽取</td></tr>
+            <tr><td>Relation</td><td>B6 门禁、双模型关系推理、脚本硬校验与运行记录</td><td>预演并执行推理；旧结果仅提示、不覆盖</td></tr>
             <tr><td>Evidence 索引</td><td>EvidenceScope、来源覆盖、索引快照、候选</td><td>定义范围、拆分、建索引、开放 B8</td></tr>
             <tr><td>审核计划</td><td>ReviewPlan、逻辑批次、依赖、审核人</td><td>创建、选批次、调优先级、推送</td></tr>
             <tr><td>审核回写</td><td>远端进度、决定统计、冲突</td><td>刷新、应用、完成</td></tr>
-            <tr><td>语料提交</td><td>贡献者入口、隔离提交、机器检查与目标路径</td><td>创建或停用入口、预演接收、预演驳回</td></tr>
+            <tr><td>史料录入</td><td>管理员直接上传、贡献者入口、隔离提交、机器检查与候选版本</td><td>管理员和外部材料统一进入 Submission 生命周期；人工确认后转到史籍拆解创建正式批次</td></tr>
             <tr><td>历史与回滚</td><td>审核事件、快照、B11 影响范围</td><td>查看差异、回滚、导出审计</td></tr>
             <tr><td>系统检查</td><td>字段合同、本地对象和飞书授权</td><td>本地校验和状态诊断</td></tr>
           </tbody>
@@ -477,7 +489,7 @@ Local API (FastAPI, 127.0.0.1 only)
             <tr><td>Chapter</td><td>按 Source 过滤</td><td>大部分生成与审核操作必选</td></tr>
             <tr><td>IngestionBatch</td><td>显示本地批次名称和 ID</td><td>生成基础层时必选</td></tr>
             <tr><td>EvidenceScope</td><td>按当前目标范围过滤</td><td>B8/B9 必选</td></tr>
-            <tr><td>Reviewer</td><td>输入以 <code>ou_</code> 开头的飞书 open_id</td><td>dispatch 前必填</td></tr>
+            <tr><td>Reviewer</td><td>从已配置的审核人姓名中选择</td><td>dispatch 前必选；open_id 由脚本映射</td></tr>
             <tr><td>环境状态</td><td>本地、飞书授权和字段合同</td><td>异常时显示阻塞原因</td></tr>
           </tbody>
         </table>
@@ -552,7 +564,7 @@ Local API (FastAPI, 127.0.0.1 only)
           <div><b>输入检查</b><span>源文件、哈希、篇章识别</span></div>
           <div><b>预演</b><span>预计新增、覆盖、删除</span></div>
           <div><b>差异确认</b><span>文件和对象级变更</span></div>
-          <div><b>正式生成</b><span>SourceFile 至 CorpusSegment</span></div>
+          <div><b>正式生成</b><span>SourceFile、Chapter、Segment</span></div>
           <div><b>本地验证</b><span>字段、链接、范围和中文文本</span></div>
         </div>
         <table>
@@ -569,25 +581,37 @@ Local API (FastAPI, 127.0.0.1 only)
         <p>不能只显示数量，必须展示影响分类：</p>
         <ul>
           <li>将新增、更新、保持不变、删除的文件数量。</li>
-          <li>Source、Chapter、Segment、CorpusSegment 的对象数量。</li>
+          <li>Source、Chapter、Segment 的对象数量；CorpusSegment 必须等待 B3 Element 审定后生成。</li>
           <li>检测到的篇章标题和目标篇章边界。</li>
           <li>是否发现 ASCII 英文残留、空文本、重复 ID、断裂链接和越界文本。</li>
           <li>是否会影响已经批准的对象、ReviewPlan 或审核历史。</li>
         </ul>
 
-        <h3>6.3 语义层</h3>
+        <h3>6.3 Element 与后续句级切分</h3>
         <div class="callout good">
           <strong>已开放范围化语义生成。</strong>
-          当前 <code>generate semantic</code> 已支持 Source/Chapter、增量写入、dry-run
+          当前 <code>generate element</code> 已支持 Source/Chapter、双模型调用、dry-run
           和已审核对象保护；UI 正式执行前还会校验预演令牌、参数及本地输入指纹。
         </div>
         <p>改造后的语义生成操作必须包含：</p>
         <ul>
           <li>必选 Source 和 Chapter，可选 EvidenceScope。</li>
-          <li>可分别选择 Element、Entity、Relation、Evidence、Assessment、Term、Package。</li>
+          <li>Element 独立菜单只负责 B3 双模型抽取、复核和运行记录，不在该页提前绑定 CorpusSegment。</li>
+          <li>B3 审核完成后回到“史籍拆解”，执行“双模型语义切分 CorpusSegment”：模型1理解句意并切分，模型2独立复核；脚本要求结果逐字覆盖原 Segment，且不得切断任何已批准 Element。</li>
+          <li>B4 CorpusSegment 审核完成后，执行“重新绑定 Element”，再创建 B5 审核计划并派生 Entity、Term 和 ExternalCharacter；此步骤不生成 Relation。</li>
           <li>默认只新增或更新当前范围，不清理其他来源和篇章。</li>
           <li>遇到 <code>approved</code> 或 <code>published</code> 对象时阻塞覆盖。</li>
           <li>生成前创建快照，结果按对象类型展示差异。</li>
+        </ul>
+        <h3>6.4 Relation 独立工作区</h3>
+        <ul>
+          <li>B6 Entity 的 StageGate 必须为 <code>completed</code> 才允许 Relation 推理；该门禁由后端强制执行，界面、CLI 与远程入口不能绕过。B3 和 B5 的重跑不得生成、更新或清理 Relation。</li>
+          <li>模型1提出关系命题，模型2独立复核；两者只能选择已审 Entity 和 B5 已审来源 Element。</li>
+          <li>脚本检查同篇章端点、实体类型、关系类型、原文断言谓词、分字段时间锚点、重复和自关系，并重算置信度；机器结果最高为 B。复杂关系方向只能做有限一致性校验，最终由 B7 人工审核。</li>
+          <li>预演数表示待推理 CorpusSegment 上下文，不代表最终 Relation 数；输入与输出分别计算哈希，任一步失败会撤销本轮新增 Relation 并保存失败审计。</li>
+          <li>仅当当前范围全部为未送审 <code>draft_ai</code> 时显示“重置未审 Relation”；存在送审、审定或发布对象时后端拒绝重置。</li>
+          <li>已有旧 Relation 时显示“旧结果待处理”并锁定执行，避免新旧结果混写。</li>
+          <li>模型连接在“模型库”统一维护；Relation 单独选择模型1和模型2，并使用独立提示词、缓存、运行日志和 ModelRun。</li>
         </ul>
       </section>
 
@@ -783,7 +807,11 @@ Local API (FastAPI, 127.0.0.1 only)
           <thead><tr><th>模块</th><th>职责</th><th>公开入口</th></tr></thead>
           <tbody>
             <tr><td><code>generate_traceability.py</code></td><td>范围化基础层预演与增量生成</td><td><code>generate traceability</code></td></tr>
-            <tr><td><code>generate_semantic_assets.py</code></td><td>范围化语义生成和已审对象保护</td><td><code>generate semantic</code></td></tr>
+            <tr><td><code>model_library.py</code></td><td>统一模型连接、会话密钥、旧配置迁移与 Element/CorpusSegment/Relation 角色绑定</td><td>由可视化操作台“模型库”管理</td></tr>
+            <tr><td><code>corpus_ai_workflow.py</code></td><td>B3 后双模型 CorpusSegment 语义切分、全文覆盖与 Element 边界硬校验、缓存和 ModelRun</td><td><code>generate corpus-split</code></td></tr>
+            <tr><td><code>element_ai_workflow.py</code></td><td>B3 双模型 Element 抽取、复核、精确定位、缓存和 ModelRun</td><td><code>generate element</code></td></tr>
+            <tr><td><code>generate_semantic_assets.py</code></td><td>B4 后重新绑定 Element，生成 Entity/Term/ExternalCharacter，并隔离 Relation 生命周期</td><td><code>generate element-bind</code></td></tr>
+            <tr><td><code>relation_ai_workflow.py</code></td><td>B6 后双模型 Relation 推理；校验同篇章端点、实体类型、来源、断言谓词、分字段时间和重复，复杂方向由 B7 人工审核</td><td><code>generate relation</code>；<code>relation reset</code></td></tr>
             <tr><td><code>evidence_workflow.py</code></td><td>EvidenceScope、不可变快照、覆盖门禁和候选</td><td><code>evidence ...</code></td></tr>
             <tr><td><code>assessment_workflow.py</code></td><td>同一快照 approved Evidence 到 B9</td><td><code>assessment generate</code></td></tr>
             <tr><td><code>review_workflow.py</code></td><td>计划、依赖、派发、回写、发布、compact、B11 和回滚</td><td><code>review ...</code></td></tr>
@@ -801,7 +829,7 @@ Local API (FastAPI, 127.0.0.1 only)
             <tr><td>GET</td><td><code>/api/scopes/sources</code></td><td>来源列表与对象数量</td></tr>
             <tr><td>GET</td><td><code>/api/scopes/chapters?source=</code></td><td>篇章列表与阶段状态</td></tr>
             <tr><td>GET</td><td><code>/api/dashboard</code></td><td>当前范围的对象和 B1-B11 状态</td></tr>
-            <tr><td>POST</td><td><code>/api/generation/{kind}/preview</code></td><td>traceability 或 semantic 预演</td></tr>
+            <tr><td>POST</td><td><code>/api/generation/{kind}/preview</code></td><td>traceability、semantic、corpus-split 或 element-bind 预演</td></tr>
             <tr><td>POST</td><td><code>/api/generation/{kind}/execute</code></td><td>使用预演 token 正式执行</td></tr>
             <tr><td>POST</td><td><code>/api/validation/local</code></td><td>本地字段和链接验证</td></tr>
             <tr><td>GET</td><td><code>/api/evidence-scopes</code></td><td>EvidenceScope 列表</td></tr>
@@ -910,7 +938,7 @@ Local API (FastAPI, 127.0.0.1 only)
           <li>服务只监听 <code>127.0.0.1</code>，不默认开放局域网。</li>
           <li>启动时生成一次性会话 token，浏览器请求必须携带。</li>
           <li>不把飞书凭据写入前端、本地日志或 ReviewQueue 内容。</li>
-          <li>所有路径必须解析并验证位于 <code>D:\Gigahistoria</code>。</li>
+          <li>所有业务路径必须解析并验证位于本次启动锁定的数据库根目录；运行中禁止热切换数据库。</li>
           <li>文件写入使用临时文件替换；高风险操作先写快照。</li>
           <li>服务重启时，未完成作业会标记为 failed；操作员检查日志后重新预演。</li>
         </ul>
@@ -930,19 +958,19 @@ Local API (FastAPI, 127.0.0.1 only)
           <tbody>
             <tr><td>范围与总览</td><td>Source、Chapter、B1-B11、对象统计和最近作业</td><td>读取本地权威数据</td></tr>
             <tr><td>基础层与语义层</td><td>预演、执行和本地校验</td><td>范围化增量生成，保护已审对象</td></tr>
-            <tr><td>审核闭环</td><td>ReviewPlan、dispatch、refresh、apply、finalize</td><td>审核人必须填写飞书 open_id</td></tr>
+            <tr><td>审核闭环</td><td>ReviewPlan、dispatch、refresh、apply、finalize、内容修订与重新送审</td><td>审核人从 xyber、moss、Desmend 中按姓名选择</td></tr>
             <tr><td>Evidence</td><td>Scope、索引、快照、候选、Assessment 和 Package</td><td>B8/B9 使用完整且一致的快照</td></tr>
-            <tr><td>维护</td><td>publish、compact、history 和 rollback</td><td>必须先预演并满足快照与门禁</td></tr>
+            <tr><td>维护</td><td>实例路径、飞书连接、publish、compact、history 和 rollback</td><td>启动配置只在本机修改并于重启后生效；业务写操作必须预演</td></tr>
             <tr><td>B11</td><td>显示阶段状态；候选文件通过 CLI 创建计划</td><td>只接受显式候选和完整回滚快照</td></tr>
           </tbody>
         </table>
 
         <h3>15.1 操作边界</h3>
         <ul>
-          <li><code>review revise/resubmit</code> 使用 CLI。</li>
+          <li>需修订对象在操作台编辑已有业务字段或正文；内容哈希未变化时不能完成修订。</li>
           <li>B11 计划创建使用显式候选文件和 CLI。</li>
-          <li>失败作业检查事件日志后重新预演，不提供检查点恢复按钮。</li>
-          <li>单进程内写任务串行；不提供跨进程锁。</li>
+          <li>失败作业在任务级文件事务中恢复旧文件并删除本次新建文件，再重新预演。</li>
+          <li>CLI 与操作台写任务共用本地工作流锁。</li>
           <li>Obsidian 仅作为本地内容工作区。</li>
         </ul>
 
@@ -954,6 +982,8 @@ Local API (FastAPI, 127.0.0.1 only)
             <tr><td><code>91_scripts/app/services.py</code></td><td>把 UI 请求转换为现有工作流函数的结构化调用</td></tr>
             <tr><td><code>91_scripts/app/control_store.py</code></td><td><code>control.db</code> 中的预演、作业、事件和审计</td></tr>
             <tr><td><code>91_scripts/app/job_runner.py</code></td><td>单工作线程执行与日志捕获</td></tr>
+            <tr><td><code>91_scripts/instance_config.py</code></td><td>本机数据库根目录、飞书模式与映射文件的下次启动配置</td></tr>
+            <tr><td><code>91_scripts/app/system_service.py</code></td><td>数据库容量、可写性、lark-cli 授权和飞书映射诊断</td></tr>
             <tr><td><code>91_scripts/ui</code></td><td>React、TypeScript、Vite 和生产构建资源</td></tr>
             <tr><td><code>91_scripts/gigahistoria_ui.py</code></td><td>仅绑定 <code>127.0.0.1</code> 的公开启动器</td></tr>
           </tbody>
@@ -1004,12 +1034,29 @@ py -3 gigahistoria_ui.py</code></pre>
         </table>
         <h3>16.4 实施验证</h3>
         <ul>
-          <li>Python 全量 55 项单元与接口测试通过。</li>
-          <li>TypeScript 类型检查和 Vite 生产构建通过，npm 审计为 0 个漏洞。</li>
-          <li>本地完整性检查：3,449 个对象，0 条无效。</li>
-          <li>项羽本纪正式流程已建立 7 个 ReviewPlan 和 12 个 ReviewBatch。</li>
-          <li>Playwright 验证桌面、390px 移动视图、生成预演弹窗和 ReviewPlan 操作面板。</li>
+          <li>Python 全量单元与接口测试、compileall 和 Vite 生产构建通过。</li>
+          <li>本地完整性检查：10,300 个对象，0 条无效。</li>
+          <li>预演指纹覆盖业务对象、ReviewPlan、ReviewQueue、ReviewBatch、StageGate 与 Evidence 控制文件；任务获得锁后再次核对。</li>
+          <li>失败后台任务通过文件事务恢复旧文件并删除本次新输出。</li>
         </ul>
+      </section>
+
+      <section id="portable-instance">
+        <h2>十七、可分发实例与飞书边界</h2>
+        <p>程序、业务数据库和外部连接配置是三个独立生命周期。程序 ZIP 不携带业务数据；
+          每位试用者连接自己的数据库副本；数据库根目录和飞书映射路径保存在当前 Windows 用户的
+          <code>%LOCALAPPDATA%\Gigahistoria\instance.json</code>，不会写进或跟随数据库。</p>
+        <table>
+          <thead><tr><th>层</th><th>权威位置</th><th>切换规则</th></tr></thead>
+          <tbody>
+            <tr><td>业务数据</td><td>所选根目录下的 Markdown 与 <code>.gigahistoria</code></td><td><code>--home</code> 或本机实例配置；重启生效</td></tr>
+            <tr><td>飞书审核</td><td>试用者自己的 Review Base</td><td>离线模式禁用；lark-cli 模式读取独立映射 JSON</td></tr>
+            <tr><td>身份与密钥</td><td><code>lark-cli</code> 和模型运行时</td><td>平台不保存飞书 App Secret、用户令牌或密码</td></tr>
+          </tbody>
+        </table>
+        <p>系统维护先检查本地数据库结构、可写性和磁盘空间；飞书连接先检查 lark-cli、授权、
+          权限范围、Review Base token 与三张审核表映射，再通过“飞书工作台预检”实际读取字段合同。
+          多台电脑不得同时写同一个网络共享 SQLite 数据库，试用应使用相互独立的数据库副本。</p>
       </section>
 
       <div class="footer">
@@ -1019,7 +1066,7 @@ py -3 gigahistoria_ui.py</code></pre>
       <section id="corpus-preparation-v2">
         <h2>Evidence 句级语料准备与界面同步</h2>
         <p>Evidence 页面在“构建索引快照”之前提供“准备句级语料”操作，对应 <code>POST /api/evidence/corpus-prepare/preview</code> 与 <code>POST /api/evidence/corpus-prepare/execute</code>。预演必须显示当前和目标 CorpusSegment 数、变化 Segment 数、受保护记录数及阻塞快照。准备完成后生成的快照写入 <code>corpus_split_policy_version=2</code>，旧策略快照不能继续生成候选。</p>
-        <p>生成页面同时提供原始来源登记；Evidence 页面提供旧快照哈希迁移。两者分别对应 CLI 的 <code>layout bootstrap-sources</code> 与 <code>evidence migrate-hash-policy</code>。</p>
+        <p>“史籍拆解”页面提供候选书目配置、不可变导入批次和批次原文快照；远程语料接收后只进入候选区，确认批次时才创建 Source 与 IngestionBatch。CLI 对应 <code>layout bootstrap-sources</code>。Evidence 页面提供旧快照哈希迁移，对应 <code>evidence migrate-hash-policy</code>。</p>
         <p><code>review trial-approve</code>、<code>audit snapshot</code> 和专项 HTML 报告生成属于维护/试验 CLI，不在普通操作界面暴露。CLI 与 UI 共享同一内部函数、工作流锁、预演令牌和影响数量校验。</p>
         <p>最近审核快照读取路径为 <code>.gigahistoria/review_latest</code>。</p>
       </section>
